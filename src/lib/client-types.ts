@@ -1,8 +1,23 @@
 export type UserView = { userId: number; username: string; role: string };
 
+export type PendingUserView = {
+  id: number;
+  username: string;
+  role: string;
+  approvalStatus: "pending" | "approved" | "rejected";
+  createdAt: string;
+};
+
+export type ProxySettingView = {
+  configuredProxyUrl: string | null;
+  effectiveProxyUrl: string | null;
+  source: "database" | "env" | "disabled" | "none";
+};
+
 export type AccountView = {
   id: number;
   username: string;
+  apiUser: string;
   balance: number | null;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
@@ -11,6 +26,23 @@ export type AccountView = {
   extraData: unknown;
   createdAt: string;
   updatedAt: string;
+};
+
+export type PlatformAccountView = {
+  id: number;
+  username: string;
+  ownerUsername: string;
+  balance: number | null;
+  isActive: boolean;
+  lastCheckinAt: string | null;
+  lastCheckinStatus: string | null;
+  createdAt: string;
+};
+
+export type PaginationView = {
+  page: number;
+  pageSize: number;
+  total: number;
 };
 
 export type CheckinLogView = {
@@ -29,4 +61,18 @@ export type CheckinResultView = {
   success: boolean;
   message: string;
   balance: number | null;
+};
+
+export type NotificationSettingView = {
+  configured: boolean;
+  enabled: boolean;
+  provider: "wecom" | "serverchan" | "generic" | null;
+  maskedUrl: string | null;
+};
+
+export type WebhookDeliveryView = {
+  success: boolean;
+  provider: "wecom" | "serverchan" | "generic";
+  status: number | null;
+  error: string | null;
 };

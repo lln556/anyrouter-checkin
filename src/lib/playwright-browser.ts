@@ -9,10 +9,12 @@ const globalForBrowser = globalThis as unknown as {
   anyrouterBrowserPromise?: Promise<Browser>;
 };
 
-function launchBrowser() {
+async function launchBrowser() {
+  const { createAdminSettingsRepository, resolveProxyUrl } = await import("./admin-settings");
+  const proxyUrl = resolveProxyUrl(await createAdminSettingsRepository().getProxyUrl(), process.env.PROXY_URL);
   const args = ["--no-sandbox", "--disable-setuid-sandbox"];
-  if (process.env.PROXY_URL) {
-    args.push(`--proxy-server=${process.env.PROXY_URL}`);
+  if (proxyUrl) {
+    args.push(`--proxy-server=${proxyUrl}`);
   }
 
   return chromium.launch({

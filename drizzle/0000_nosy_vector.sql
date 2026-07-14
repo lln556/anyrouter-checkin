@@ -2,8 +2,8 @@ CREATE TABLE `accounts` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`user_id` integer NOT NULL,
 	`anyrouter_username` text NOT NULL,
-	`anyrouter_password` text NOT NULL,
-	`session_cookie` text,
+	`session_cookie` text NOT NULL,
+	`api_user` text NOT NULL,
 	`session_refreshed_at` text,
 	`balance` real,
 	`last_checkin_at` text,
@@ -32,6 +32,17 @@ CREATE TABLE `checkin_logs` (
 CREATE INDEX `idx_checkin_logs_account` ON `checkin_logs` (`account_id`);--> statement-breakpoint
 CREATE INDEX `idx_checkin_logs_user` ON `checkin_logs` (`user_id`);--> statement-breakpoint
 CREATE INDEX `idx_checkin_logs_date` ON `checkin_logs` (`created_at`);--> statement-breakpoint
+CREATE TABLE `notification_settings` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`user_id` integer NOT NULL,
+	`webhook_url` text NOT NULL,
+	`enabled` integer DEFAULT true NOT NULL,
+	`created_at` text DEFAULT (datetime('now')) NOT NULL,
+	`updated_at` text DEFAULT (datetime('now')) NOT NULL,
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `idx_notification_settings_user` ON `notification_settings` (`user_id`);--> statement-breakpoint
 CREATE TABLE `users` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`username` text NOT NULL,

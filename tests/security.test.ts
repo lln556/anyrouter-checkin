@@ -7,7 +7,11 @@ import {
   extractSessionFromLogin,
   isAuthenticationFailure,
   isCheckinSuccessful,
+  normalizeApiUser,
+  normalizeSession,
   parseBalancePayload,
+  parseProfilePayload,
+  parseSessionCookie,
 } from "../src/lib/anyrouter";
 
 process.env.ENCRYPTION_KEY = "11".repeat(32);
@@ -38,7 +42,30 @@ test("JWT round trips the authenticated user", async () => {
 
 test("AnyRouter response parsers handle supported payload shapes", () => {
   assert.equal(extractSessionFromLogin({ data: { token: "abc123" } }), "session=abc123");
+  assert.equal(normalizeSession("raw-session-token"), "session=raw-session-token");
+  assert.equal(normalizeSession("session=raw-session-token; Path=/"), "session=raw-session-token");
+  assert.equal(normalizeSession("Bearer raw-session-token"), "session=raw-session-token");
+  assert.equal(normalizeSession('"session=raw-session-token"'), "session=raw-session-token");
+  assert.equal(normalizeSession("foo=bar"), null);
+  assert.equal(normalizeApiUser("12345"), "12345");
+  assert.equal(normalizeApiUser("0"), null);
+  assert.equal(normalizeApiUser("-1"), null);
+  const base64Session =
+    "MTc4MzkyMTU0OXxEWDhFQVFMX2dBQUJFQUVRQUFEX2t2LUFBQVVHYzNSeWFXNW5EQVlBQkhKdmJHVURhVzUwQkFJQUFnWnpkSEpwYm1jTUNBQUdjM1JoZEhWekEybHVkQVFDQUFJR2MzUnlhVzVuREFjQUJXZHliM1Z3Qm5OMGNtbHVad3dKQUFka1pXWmhkV3gwQm5OMGNtbHVad3dFQUFKcFpBTnBiblFFQlFEOUJJT3NCbk4wY21sdVp3d0tBQWgxYzJWeWJtRnRaUVp6ZEhKcGJtY01DQUFHUkdGdVkybHV8x974HKuWdJjXRXCG2WmZjG3znXswFtlFaQnSl9m6FQ4=";
+  assert.equal(normalizeSession(base64Session), `session=${base64Session}`);
+  assert.equal(normalizeSession(`session=${base64Session}`), `session=${base64Session}`);
+  assert.deepEqual(parseSessionCookie("session=abc.def-ghi; Path=/; HttpOnly"), {
+    name: "session",
+    value: "abc.def-ghi",
+    serialized: "session=abc.def-ghi",
+  });
   assert.equal(parseBalancePayload({ data: { quota: 1_250_000 } }), 2.5);
+  assert.deepEqual(parseProfilePayload({ data: { id: 12345, username: "alice", quota: 500_000 } }), {
+    username: "alice",
+    balance: 1,
+    apiUser: "12345",
+  });
   assert.equal(isCheckinSuccessful({ message: "今日已签到" }), true);
   assert.equal(isAuthenticationFailure(200, { message: "请登录后重试" }), true);
+  assert.equal(isAuthenticationFailure(200, { message: "无权进行此操作，未提供 New-Api-User" }), true);
 });

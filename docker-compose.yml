@@ -10,10 +10,13 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       CRON_API_KEY: ${CRON_API_KEY:?CRON_API_KEY is required}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?ADMIN_USERNAME is required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       ANYROUTER_BASE_URL: ${ANYROUTER_BASE_URL:-https://anyrouter.top}
-      PROXY_URL: ${PROXY_URL:-http://host.docker.internal:7890}
+      PROXY_URL: ${PROXY_URL:-http://host.docker.internal:7897}
       CRON_SCHEDULE: ${CRON_SCHEDULE:-5 0 * * *}
       CRON_TIMEZONE: ${CRON_TIMEZONE:-Asia/Shanghai}
+      DISABLE_CRON: ${DISABLE_CRON:-false}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"

@@ -1,6 +1,6 @@
 import cron, { type ScheduledTask } from "node-cron";
 
-import { checkinAllActiveAccounts, type CheckinServiceResult } from "./checkin-service";
+import type { CheckinServiceResult } from "./checkin-service";
 
 const globalForCron = globalThis as unknown as {
   anyrouterCronTask?: ScheduledTask;
@@ -12,28 +12,68 @@ export type ScheduledCheckinResult = {
   results: CheckinServiceResult[];
 };
 
-export async function runScheduledCheckin(): Promise<ScheduledCheckinResult> {
-  if (globalForCron.anyrouterCronRunning) {
-    console.warn("[cron] Check-in is already running; duplicate trigger skipped");
-    return { skipped: true, results: [] };
-  }
+export interface ScheduledCheckinRunnerDependencies {
+  checkinAll: () => Promise<CheckinServiceResult[]>;
+  notify: (results: CheckinServiceResult[]) => Promise<unknown>;
+  clock: () => Date;
+  logger: Pick<Console, "log" | "warn" | "error">;
+  state: { running: boolean };
+}
 
-  globalForCron.anyrouterCronRunning = true;
-  const startedAt = Date.now();
-  try {
-    console.log(`[cron] Starting scheduled check-in at ${new Date().toISOString()}`);
-    const results = await checkinAllActiveAccounts();
-    const succeeded = results.filter((result) => result.success).length;
-    console.log(
-      `[cron] Finished in ${Date.now() - startedAt}ms: ${succeeded}/${results.length} succeeded`,
-    );
-    return { skipped: false, results };
-  } catch (error) {
-    console.error("[cron] Scheduled check-in failed", error);
-    throw error;
-  } finally {
-    globalForCron.anyrouterCronRunning = false;
-  }
+export function createScheduledCheckinRunner(dependencies: ScheduledCheckinRunnerDependencies) {
+  return async (): Promise<ScheduledCheckinResult> => {
+    if (dependencies.state.running) {
+      dependencies.logger.warn("[cron] Check-in is already running; duplicate trigger skipped");
+      return { skipped: true, results: [] };
+    }
+
+    dependencies.state.running = true;
+    const startedAt = dependencies.clock().getTime();
+    try {
+      dependencies.logger.log(
+        `[cron] Starting scheduled check-in at ${dependencies.clock().toISOString()}`,
+      );
+      const results = await dependencies.checkinAll();
+      try {
+        await dependencies.notify(results);
+      } catch {
+        dependencies.logger.error("[cron] Scheduled notifications failed");
+      }
+      const succeeded = results.filter((result) => result.success).length;
+      dependencies.logger.log(
+        `[cron] Finished in ${dependencies.clock().getTime() - startedAt}ms: ` +
+          `${succeeded}/${results.length} succeeded`,
+      );
+      return { skipped: false, results };
+    } catch (error) {
+      dependencies.logger.error("[cron] Scheduled check-in failed", error);
+      throw error;
+    } finally {
+      dependencies.state.running = false;
+    }
+  };
+}
+
+const productionState = {
+  get running() {
+    return Boolean(globalForCron.anyrouterCronRunning);
+  },
+  set running(value: boolean) {
+    globalForCron.anyrouterCronRunning = value;
+  },
+};
+
+const productionRunner = createScheduledCheckinRunner({
+  checkinAll: async () => (await import("./checkin-service")).checkinAllActiveAccounts(),
+  notify: async (results) =>
+    (await import("./notification-service")).notificationService.notifyScheduled(results),
+  clock: () => new Date(),
+  logger: console,
+  state: productionState,
+});
+
+export function runScheduledCheckin() {
+  return productionRunner();
 }
 
 export function registerCron() {

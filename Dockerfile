@@ -4,7 +4,12 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    DATABASE_PATH=:memory: \
+    ENCRYPTION_KEY=1111111111111111111111111111111111111111111111111111111111111111 \
+    JWT_SECRET=build-time-jwt-secret-with-at-least-32-characters \
+    DISABLE_CRON=true \
+    AUTH_COOKIE_SECURE=false
 COPY package.json package-lock.json ./
 RUN npm install --global npm@11.6.2
 RUN npm ci

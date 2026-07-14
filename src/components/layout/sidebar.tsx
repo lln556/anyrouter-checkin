@@ -1,19 +1,33 @@
 "use client";
 
-import { History, LayoutDashboard, Router } from "lucide-react";
+import { Bell, History, LayoutDashboard, Router, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { useAuth } from "@/components/auth/auth-provider";
 import { cn } from "@/lib/utils";
 
-export const navigation = [
+export const baseNavigation = [
   { href: "/", label: "概览", icon: LayoutDashboard },
   { href: "/accounts", label: "账号", icon: Router },
   { href: "/logs", label: "签到记录", icon: History },
+  { href: "/settings", label: "通知", icon: Bell },
 ];
+
+const adminNavigation = [{ href: "/admin/accounts", label: "平台账号", icon: ShieldCheck }];
+
+export const navigation = baseNavigation;
+
+export function getNavigationItems(role?: string) {
+  return role === "admin" ? [...baseNavigation, ...adminNavigation] : baseNavigation;
+}
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const items = isAdmin ? getNavigationItems(user.role) : baseNavigation;
+
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-white/10 bg-[#13201c] text-white md:block">
       <div className="flex h-20 items-center gap-3 border-b border-white/10 px-6">
@@ -26,12 +40,13 @@ export function Sidebar() {
         </div>
       </div>
       <nav className="space-y-1 p-3" aria-label="主导航">
-        {navigation.map((item) => {
+        {items.map((item) => {
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (
             <Link
               key={item.href}
               href={item.href}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "flex h-11 items-center gap-3 rounded-md px-3 text-sm font-medium text-white/65 transition-colors hover:bg-white/8 hover:text-white",
                 active && "bg-white/10 text-white",
