@@ -11,6 +11,7 @@ import {
 } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
+import { isLoginAllowedForApprovalStatus, type ApprovalStatus } from "@/lib/user-approval";
 
 export const runtime = "nodejs";
 
@@ -34,6 +35,8 @@ export async function POST(request: Request) {
   if (!storedUser || !(await verifyPassword(parsed.data.password, storedUser.password))) {
     return apiError("用户名或密码错误", 401);
   }
+  const approval = isLoginAllowedForApprovalStatus(storedUser.approvalStatus as ApprovalStatus);
+  if (!approval.allowed) return apiError(approval.message ?? "账号不可登录", 403);
 
   const user = { userId: storedUser.id, username: storedUser.username, role: storedUser.role };
   const token = await signToken(user);

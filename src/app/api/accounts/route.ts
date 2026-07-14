@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { toAccountView } from "@/lib/account-view";
 import { apiError, validationError } from "@/lib/api";
-import { getAnyRouterBalance, loginToAnyRouter } from "@/lib/anyrouter";
+import { getAnyRouterProfile, normalizeApiUser, normalizeSession } from "@/lib/anyrouter";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { accounts } from "@/lib/db/schema";
@@ -16,8 +16,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const accountSchema = z.object({
-  username: z.string().trim().min(1, "请输入 AnyRouter 用户名").max(128),
-  password: z.string().min(1, "请输入 AnyRouter 密码").max(256),
+  // 可选备注名；不填则从 AnyRouter 资料接口解析
+  name: z.string().trim().max(128).optional(),
+  session: z.string().trim().min(8, "请粘贴 Session cookie").max(4096),
+  apiUser: z.string().trim().min(1, "请填写 New-Api-User").max(64),
 });
 
 export async function GET(request: NextRequest) {
@@ -44,33 +46,42 @@ export async function POST(request: NextRequest) {
   const parsed = accountSchema.safeParse(body);
   if (!parsed.success) return validationError(parsed.error);
 
-  const duplicate = db
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(
-      and(
-        eq(accounts.userId, user.userId),
-        eq(accounts.anyrouterUsername, parsed.data.username),
-      ),
-    )
-    .get();
-  if (duplicate) return apiError("该 AnyRouter 账号已添加", 409);
+  const normalizedSession = normalizeSession(parsed.data.session);
+  if (!normalizedSession) {
+    return apiError("Session 格式无效，请粘贴 session cookie 值或 session=... 字符串");
+  }
+  const normalizedApiUser = normalizeApiUser(parsed.data.apiUser);
+  if (!normalizedApiUser) {
+    return apiError("New-Api-User 无效，请填写浏览器请求头中的数字用户 ID");
+  }
 
   const context = await createBrowserContext();
   try {
-    const login = await loginToAnyRouter(context, parsed.data.username, parsed.data.password);
-    if (!login.success || !login.data) return apiError(`AnyRouter 登录失败：${login.message}`, 422);
+    const profile = await getAnyRouterProfile(context, {
+      session: normalizedSession,
+      apiUser: normalizedApiUser,
+    });
+    if (!profile.success || !profile.data) {
+      return apiError(`Session 验证失败：${profile.message}`, 422);
+    }
 
-    const balanceResult = await getAnyRouterBalance(context, login.data.sessionCookie);
+    const displayName = parsed.data.name?.trim() || profile.data.username;
+    const duplicate = db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.userId, user.userId), eq(accounts.anyrouterUsername, displayName)))
+      .get();
+    if (duplicate) return apiError("该账号备注名已存在，请换一个名称", 409);
+
     const inserted = db
       .insert(accounts)
       .values({
         userId: user.userId,
-        anyrouterUsername: parsed.data.username,
-        anyrouterPassword: encrypt(parsed.data.password),
-        sessionCookie: encrypt(login.data.sessionCookie),
+        anyrouterUsername: displayName,
+        sessionCookie: encrypt(normalizedSession),
+        apiUser: profile.data.apiUser ?? normalizedApiUser,
         sessionRefreshedAt: new Date().toISOString(),
-        balance: balanceResult.success && balanceResult.data ? balanceResult.data.balance : null,
+        balance: profile.data.balance,
       })
       .returning()
       .get();

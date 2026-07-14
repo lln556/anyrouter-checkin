@@ -12,6 +12,7 @@ export function toAccountView(account: Account) {
   return {
     id: account.id,
     username: account.anyrouterUsername,
+    apiUser: account.apiUser,
     balance: account.balance,
     lastCheckinAt: account.lastCheckinAt,
     lastCheckinStatus: account.lastCheckinStatus,

@@ -5,12 +5,12 @@ import {
   checkinAnyRouter,
   getAnyRouterBalance,
   isAuthenticationFailure,
-  loginToAnyRouter,
+  type AnyRouterCredentials,
 } from "./anyrouter";
 import { createBrowserContext } from "./playwright-browser";
 import { db } from "./db";
 import { accounts, checkinLogs, type Account } from "./db/schema";
-import { decrypt, encrypt } from "./encryption";
+import { decrypt } from "./encryption";
 
 export type CheckinServiceResult = {
   accountId: number;
@@ -29,21 +29,20 @@ export type BalanceServiceResult = {
 
 const runningAccounts = new Set<number>();
 
-async function refreshSession(account: Account, context: BrowserContext) {
-  const login = await loginToAnyRouter(context, account.anyrouterUsername, decrypt(account.anyrouterPassword));
-  if (!login.success || !login.data) return login;
+const SESSION_EXPIRED_HINT =
+  "Session / New-Api-User 无效或已过期，请到账号页更新凭证";
 
-  const encryptedSession = encrypt(login.data.sessionCookie);
-  db.update(accounts)
-    .set({
-      sessionCookie: encryptedSession,
-      sessionRefreshedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .where(eq(accounts.id, account.id))
-    .run();
-  account.sessionCookie = encryptedSession;
-  return login;
+function getCredentials(account: Account): AnyRouterCredentials {
+  if (!account.sessionCookie) {
+    throw new Error(SESSION_EXPIRED_HINT);
+  }
+  if (!account.apiUser || account.apiUser === "0") {
+    throw new Error("缺少 New-Api-User，请到账号页补全后重试");
+  }
+  return {
+    session: decrypt(account.sessionCookie),
+    apiUser: account.apiUser,
+  };
 }
 
 export async function checkinAccount(
@@ -64,33 +63,35 @@ export async function checkinAccount(
   const context = existingContext ?? (await createBrowserContext());
   let result: CheckinServiceResult;
   try {
-    if (!account.sessionCookie) {
-      const login = await refreshSession(account, context);
-      if (!login.success || !account.sessionCookie) {
-        result = {
-          accountId: account.id,
-          username: account.anyrouterUsername,
-          success: false,
-          message: `登录失败：${login.message}`,
-          balance: account.balance,
-        };
-        return persistResult(account, result);
-      }
+    let credentials: AnyRouterCredentials;
+    try {
+      credentials = getCredentials(account);
+    } catch (error) {
+      result = {
+        accountId: account.id,
+        username: account.anyrouterUsername,
+        success: false,
+        message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
+        balance: account.balance,
+      };
+      return persistResult(account, result);
     }
 
-    let checkin = await checkinAnyRouter(context, decrypt(account.sessionCookie));
+    const checkin = await checkinAnyRouter(context, credentials);
     if (isAuthenticationFailure(checkin.status, { message: checkin.message })) {
-      const login = await refreshSession(account, context);
-      if (login.success && account.sessionCookie) {
-        checkin = await checkinAnyRouter(context, decrypt(account.sessionCookie));
-      } else {
-        checkin = { success: false, status: login.status, message: `重新登录失败：${login.message}` };
-      }
+      result = {
+        accountId: account.id,
+        username: account.anyrouterUsername,
+        success: false,
+        message: SESSION_EXPIRED_HINT,
+        balance: account.balance,
+      };
+      return persistResult(account, result);
     }
 
     let balance = account.balance;
-    if (checkin.success && account.sessionCookie) {
-      const balanceResult = await getAnyRouterBalance(context, decrypt(account.sessionCookie));
+    if (checkin.success) {
+      const balanceResult = await getAnyRouterBalance(context, credentials);
       if (balanceResult.success && balanceResult.data) balance = balanceResult.data.balance;
     }
 
@@ -184,19 +185,26 @@ export async function refreshAccountBalance(
 ): Promise<BalanceServiceResult> {
   const context = existingContext ?? (await createBrowserContext());
   try {
-    if (!account.sessionCookie) {
-      const login = await refreshSession(account, context);
-      if (!login.success || !account.sessionCookie) {
-        return { accountId: account.id, success: false, message: login.message, balance: account.balance };
-      }
+    let credentials: AnyRouterCredentials;
+    try {
+      credentials = getCredentials(account);
+    } catch (error) {
+      return {
+        accountId: account.id,
+        success: false,
+        message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
+        balance: account.balance,
+      };
     }
 
-    let result = await getAnyRouterBalance(context, decrypt(account.sessionCookie));
+    const result = await getAnyRouterBalance(context, credentials);
     if (isAuthenticationFailure(result.status, { message: result.message })) {
-      const login = await refreshSession(account, context);
-      if (login.success && account.sessionCookie) {
-        result = await getAnyRouterBalance(context, decrypt(account.sessionCookie));
-      }
+      return {
+        accountId: account.id,
+        success: false,
+        message: SESSION_EXPIRED_HINT,
+        balance: account.balance,
+      };
     }
 
     if (!result.success || !result.data) {

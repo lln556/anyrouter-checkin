@@ -15,11 +15,14 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const { refresh } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     setError("");
-    const data = new FormData(event.currentTarget);
+    setSuccess("");
+    const data = new FormData(form);
     const password = String(data.get("password") ?? "");
     if (mode === "register" && password !== String(data.get("confirmPassword") ?? "")) {
       setError("两次输入的密码不一致");
@@ -27,10 +30,15 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
     setLoading(true);
     try {
-      await apiFetch(`/api/auth/${mode}`, {
+      const result = await apiFetch<{ message?: string }>(`/api/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify({ username: data.get("username"), password }),
       });
+      if (mode === "register") {
+        setSuccess(result.message ?? "注册申请已提交，等待管理员审批");
+        form.reset();
+        return;
+      }
       await refresh();
       router.replace("/");
       router.refresh();
@@ -58,7 +66,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <div className="mb-7">
             <h1 className="text-2xl font-bold">{isLogin ? "登录控制台" : "创建平台账号"}</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              {isLogin ? "使用平台用户名继续。" : "创建用于管理签到任务的平台账号。"}
+              {isLogin ? "使用平台用户名继续。" : "提交注册申请，管理员审批通过后即可登录。"}
             </p>
           </div>
           <form className="space-y-5" onSubmit={submit}>
@@ -83,9 +91,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               </label>
             )}
             {error && <p role="alert" className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {success && <p role="status" className="rounded-sm border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{success}</p>}
             <Button className="w-full" size="lg" disabled={loading}>
               {loading && <LoaderCircle className="h-4 w-4 animate-spin" />}
-              {loading ? "处理中..." : isLogin ? "登录" : "创建账号"}
+              {loading ? "处理中..." : isLogin ? "登录" : "提交注册申请"}
             </Button>
           </form>
           <p className="mt-6 text-center text-sm text-muted-foreground">

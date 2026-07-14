@@ -3,9 +3,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { apiError, validationError } from "@/lib/api";
-import { authCookieOptions, AUTH_COOKIE_NAME, hashPassword, signToken } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
+import { registrationResponseStatus } from "@/lib/user-approval";
 
 export const runtime = "nodejs";
 
@@ -36,12 +37,22 @@ export async function POST(request: Request) {
 
   const inserted = db
     .insert(users)
-    .values({ username, password: await hashPassword(parsed.data.password) })
-    .returning({ id: users.id, username: users.username, role: users.role })
+    .values({ username, password: await hashPassword(parsed.data.password), approvalStatus: "pending" })
+    .returning({
+      id: users.id,
+      username: users.username,
+      role: users.role,
+      approvalStatus: users.approvalStatus,
+    })
     .get();
-  const user = { userId: inserted.id, username: inserted.username, role: inserted.role };
-  const token = await signToken(user);
-  const response = NextResponse.json({ token, user }, { status: 201 });
-  response.cookies.set(AUTH_COOKIE_NAME, token, authCookieOptions);
-  return response;
+  const user = {
+    userId: inserted.id,
+    username: inserted.username,
+    role: inserted.role,
+    approvalStatus: inserted.approvalStatus,
+  };
+  return NextResponse.json(
+    { user, message: "注册申请已提交，等待管理员审批" },
+    { status: registrationResponseStatus("pending") },
+  );
 }

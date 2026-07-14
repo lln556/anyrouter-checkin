@@ -5,19 +5,31 @@ import { z } from "zod";
 
 import { toAccountView } from "@/lib/account-view";
 import { apiError, validationError } from "@/lib/api";
-import { loginToAnyRouter } from "@/lib/anyrouter";
+import { getAnyRouterProfile, normalizeApiUser, normalizeSession } from "@/lib/anyrouter";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getOwnedAccount } from "@/lib/checkin-service";
 import { db } from "@/lib/db";
 import { accounts } from "@/lib/db/schema";
-import { encrypt } from "@/lib/encryption";
+import { decrypt, encrypt } from "@/lib/encryption";
 import { createBrowserContext } from "@/lib/playwright-browser";
 
 export const runtime = "nodejs";
 
 const updateSchema = z
-  .object({ isActive: z.boolean().optional(), password: z.string().min(1).max(256).optional() })
-  .refine((value) => value.isActive !== undefined || value.password !== undefined, "没有可更新的字段");
+  .object({
+    isActive: z.boolean().optional(),
+    name: z.string().trim().min(1).max(128).optional(),
+    session: z.string().trim().min(8).max(4096).optional(),
+    apiUser: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine(
+    (value) =>
+      value.isActive !== undefined ||
+      value.name !== undefined ||
+      value.session !== undefined ||
+      value.apiUser !== undefined,
+    "没有可更新的字段",
+  );
 
 function parseId(value: string) {
   const id = Number(value);
@@ -45,15 +57,47 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
     updatedAt: new Date().toISOString(),
   };
   if (parsed.data.isActive !== undefined) updates.isActive = parsed.data.isActive;
+  if (parsed.data.name !== undefined) updates.anyrouterUsername = parsed.data.name;
 
-  if (parsed.data.password !== undefined) {
+  const shouldValidateCredentials =
+    parsed.data.session !== undefined || parsed.data.apiUser !== undefined;
+
+  if (shouldValidateCredentials) {
+    let sessionValue: string;
+    if (parsed.data.session !== undefined) {
+      const normalizedSession = normalizeSession(parsed.data.session);
+      if (!normalizedSession) {
+        return apiError("Session 格式无效，请粘贴 session cookie 值或 session=... 字符串");
+      }
+      sessionValue = normalizedSession;
+    } else {
+      sessionValue = decrypt(account.sessionCookie);
+    }
+
+    const apiUserInput = parsed.data.apiUser ?? account.apiUser;
+    const normalizedApiUser = normalizeApiUser(apiUserInput);
+    if (!normalizedApiUser) {
+      return apiError("New-Api-User 无效，请填写浏览器请求头中的数字用户 ID");
+    }
+
     const context = await createBrowserContext();
     try {
-      const login = await loginToAnyRouter(context, account.anyrouterUsername, parsed.data.password);
-      if (!login.success || !login.data) return apiError(`AnyRouter 登录失败：${login.message}`, 422);
-      updates.anyrouterPassword = encrypt(parsed.data.password);
-      updates.sessionCookie = encrypt(login.data.sessionCookie);
-      updates.sessionRefreshedAt = new Date().toISOString();
+      const profile = await getAnyRouterProfile(context, {
+        session: sessionValue,
+        apiUser: normalizedApiUser,
+      });
+      if (!profile.success || !profile.data) {
+        return apiError(`凭证验证失败：${profile.message}`, 422);
+      }
+      if (parsed.data.session !== undefined) {
+        updates.sessionCookie = encrypt(sessionValue);
+        updates.sessionRefreshedAt = new Date().toISOString();
+      }
+      updates.apiUser = profile.data.apiUser ?? normalizedApiUser;
+      if (profile.data.balance !== null) updates.balance = profile.data.balance;
+      if (!parsed.data.name) {
+        updates.anyrouterUsername = profile.data.username;
+      }
     } finally {
       await context.close().catch(() => undefined);
     }

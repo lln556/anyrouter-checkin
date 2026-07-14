@@ -13,6 +13,7 @@ export const users = sqliteTable("users", {
   username: text("username").notNull().unique(),
   password: text("password").notNull(),
   role: text("role").notNull().default("user"),
+  approvalStatus: text("approval_status").notNull().default("approved"),
   createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
   updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 });
@@ -24,9 +25,11 @@ export const accounts = sqliteTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    // 展示名，便于区分多账号；鉴权依赖 session + New-Api-User
     anyrouterUsername: text("anyrouter_username").notNull(),
-    anyrouterPassword: text("anyrouter_password").notNull(),
-    sessionCookie: text("session_cookie"),
+    sessionCookie: text("session_cookie").notNull(),
+    // AnyRouter / NewAPI 请求头 New-Api-User，通常是用户数字 ID
+    apiUser: text("api_user").notNull(),
     sessionRefreshedAt: text("session_refreshed_at"),
     balance: real("balance"),
     lastCheckinAt: text("last_checkin_at"),
@@ -67,8 +70,34 @@ export const checkinLogs = sqliteTable(
   }),
 );
 
+export const notificationSettings = sqliteTable(
+  "notification_settings",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    webhookUrl: text("webhook_url").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    userUnique: uniqueIndex("idx_notification_settings_user").on(table.userId),
+  }),
+);
+
+export const systemSettings = sqliteTable("system_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+});
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Account = typeof accounts.$inferSelect;
 export type NewAccount = typeof accounts.$inferInsert;
 export type CheckinLog = typeof checkinLogs.$inferSelect;
+export type NotificationSettings = typeof notificationSettings.$inferSelect;
+export type NewNotificationSettings = typeof notificationSettings.$inferInsert;
+export type SystemSettings = typeof systemSettings.$inferSelect;
