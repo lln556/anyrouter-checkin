@@ -3,25 +3,77 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: 150 14% 97%;
+  --foreground: 162 18% 12%;
+  --border: 150 10% 85%;
+  --input: 150 10% 80%;
+  --ring: 160 78% 31%;
+  --primary: 160 78% 29%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 155 12% 91%;
+  --secondary-foreground: 162 18% 15%;
+  --muted: 150 11% 93%;
+  --muted-foreground: 158 7% 42%;
+  --accent: 39 78% 52%;
+  --accent-foreground: 39 70% 11%;
+  --destructive: 3 67% 48%;
+  --destructive-foreground: 0 0% 100%;
+  --radius: 6px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* {
+  border-color: hsl(var(--border));
+}
+
+html {
+  background: hsl(var(--background));
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100vh;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-family: var(--font-geist-sans), sans-serif;
+  letter-spacing: 0;
+}
+
+button,
+input,
+select {
+  letter-spacing: 0;
+}
+
+::selection {
+  background: hsl(160 55% 80%);
+  color: hsl(162 25% 10%);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
 }
 
 @layer utilities {
-  .text-balance {
-    text-wrap: balance;
+  .font-data {
+    font-family: var(--font-geist-mono), monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scrollbar-thin {
+    scrollbar-color: hsl(var(--border)) transparent;
+    scrollbar-width: thin;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

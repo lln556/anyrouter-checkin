@@ -1,0 +1,26 @@
+services:
+  anyrouter-web:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      DATABASE_PATH: /data/anyrouter.db
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      CRON_API_KEY: ${CRON_API_KEY:?CRON_API_KEY is required}
+      ANYROUTER_BASE_URL: ${ANYROUTER_BASE_URL:-https://anyrouter.top}
+      PROXY_URL: ${PROXY_URL:-http://host.docker.internal:7890}
+      CRON_SCHEDULE: ${CRON_SCHEDULE:-5 0 * * *}
+      CRON_TIMEZONE: ${CRON_TIMEZONE:-Asia/Shanghai}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped

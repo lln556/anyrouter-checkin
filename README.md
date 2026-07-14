@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AnyRouter 签到台
 
-## Getting Started
+用于集中管理 AnyRouter 账号、余额、每日签到和签到记录的自托管 Web 服务。
 
-First, run the development server:
+## 本地运行
+
+需要 Node.js 22、Chromium 和可访问 AnyRouter 的网络或 Clash 代理。
 
 ```bash
+git clone https://github.com/lln556/anyrouter-checkin.git
+cd anyrouter-checkin
+cp .env.example .env
+npm ci
+npm run db:init
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+访问 `http://localhost:3000` 注册平台账号。AnyRouter 密码和 session 使用
+AES-256-GCM 加密后写入 SQLite，平台登录使用 7 天有效的 HttpOnly JWT Cookie。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Docker 部署
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+先生成密钥并写入 `.env`：
 
-## Learn More
+```bash
+openssl rand -hex 32
+openssl rand -base64 48
+docker compose up -d --build
+```
 
-To learn more about Next.js, take a look at the following resources:
+数据库持久化到 `./data/anyrouter.db`。默认通过
+`host.docker.internal:7890` 访问宿主机代理；如代理位于其他地址，修改 `PROXY_URL`。
+容器只安装 Chromium headless shell，不包含桌面浏览器或操作系统内核。
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+内置调度器默认按 `Asia/Shanghai` 时区每天 `00:05` 执行。也可使用
+`POST /api/cron/checkin` 并传入 `Authorization: Bearer <CRON_API_KEY>` 手动触发全局任务。
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 常用命令
 
-## Deploy on Vercel
+```bash
+npm test
+npm run lint
+npm run build
+npm run db:generate
+npm run db:init
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+当前版本已通过 TypeScript、ESLint、单元测试、Next.js production build、桌面/移动端
+Playwright 页面检查和 Docker 镜像构建。AnyRouter 登录与签到仍需在有真实账号和可用代理的环境中联调。
