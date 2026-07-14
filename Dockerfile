@@ -22,21 +22,32 @@ ARG DEBIAN_MIRROR=deb.debian.org
 RUN if [ "$DEBIAN_MIRROR" != "deb.debian.org" ]; then \
     sed -i "s/deb.debian.org/$DEBIAN_MIRROR/g" /etc/apt/sources.list.d/debian.sources; \
   fi
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends chromium-headless-shell ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy standalone output first (provides node_modules/playwright-core but strips .bin symlinks)
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+
+# Install Playwright CLI (restores .bin/playwright that standalone output stripped)
+# and use it to install system deps + real Chromium browser.
+# Debian chromium-headless-shell has a different JS fingerprint than Playwright's
+# own Chromium; the latter is what Mac uses and passes AnyRouter bot detection.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN mkdir -p /ms-playwright /data \
+  && chown node:node /data /ms-playwright \
+  && npm install --no-save playwright@1.61.1 \
+  && ./node_modules/.bin/playwright install-deps chromium \
+  && ./node_modules/.bin/playwright install chromium \
+  && rm -rf /var/lib/apt/lists/* /root/.npm \
+  && chown -R node:node /ms-playwright
 
 ENV NODE_ENV=production \
   HOSTNAME=0.0.0.0 \
   PORT=3000 \
   TZ=Asia/Shanghai \
   DATABASE_PATH=/data/anyrouter.db \
-  PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell
-
-WORKDIR /app
-RUN mkdir -p /data && chown node:node /data
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+  PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 USER node
 EXPOSE 3000

@@ -31,10 +31,21 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
 }
 
+function looksLikeHtml(text: string) {
+  const trimmed = text.trim();
+  return /^<!DOCTYPE\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
+}
+
 function readMessage(body: unknown, fallback: string) {
   const record = asRecord(body);
   const message = record?.message ?? record?.msg ?? record?.error;
-  return typeof message === "string" && message.trim() ? message : fallback;
+  if (typeof message === "string" && message.trim()) return message;
+  // 如果 fallback 是 HTML 页面（比如 CDN/WAF 返回的 403 页面），
+  // 就不要把原始 HTML 暴露给用户
+  if (looksLikeHtml(fallback)) {
+    return "AnyRouter 返回了非 JSON 响应（可能是 session 过期或被防火墙拦截）";
+  }
+  return fallback;
 }
 
 export type ParsedSessionCookie = {
