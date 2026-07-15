@@ -63,11 +63,35 @@ test("keeps today's success income when a later same-day failure exists", () => 
 
     const summary = getAccountCheckinSummaries([2], database, clock).get(2);
 
-    assert.equal(summary?.todayCheckinStatus, "failed");
-    assert.equal(summary?.todayCheckinAt, "2026-07-15T02:00:00.000Z");
-    assert.equal(summary?.todayCheckinMessage, "blocked");
+    assert.equal(summary?.todayCheckinStatus, "success");
+    assert.equal(summary?.todayCheckinAt, "2026-07-15T01:00:00.000Z");
+    assert.equal(summary?.todayCheckinMessage, "ok");
     assert.equal(summary?.todayCheckinIncome, 5);
     assert.equal(summary?.totalCheckinIncome, 10);
+    assert.deepEqual(
+      summary?.checkinCalendar.find((day) => day.date === "2026-07-15"),
+      { date: "2026-07-15", status: "success", income: 5 },
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("treats legacy SQLite log timestamps as UTC and preserves zero income", () => {
+  const { sqlite, database } = fixture();
+  try {
+    sqlite.exec(`
+      INSERT INTO checkin_logs (account_id, user_id, success, message, balance, used_quota, income, created_at) VALUES
+        (3, 1, 1, 'midnight check-in', 10, 2, 0, '2026-07-14 16:05:00');
+    `);
+
+    const summary = getAccountCheckinSummaries([3], database, clock).get(3);
+
+    assert.equal(summary?.todayCheckinAt, "2026-07-14T16:05:00.000Z");
+    assert.equal(summary?.todayCheckinIncome, 0);
+    assert.deepEqual(summary?.checkinCalendar, [
+      { date: "2026-07-15", status: "success", income: 0 },
+    ]);
   } finally {
     sqlite.close();
   }

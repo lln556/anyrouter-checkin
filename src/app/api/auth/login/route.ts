@@ -39,8 +39,8 @@ export async function POST(request: Request) {
   if (!approval.allowed) return apiError(approval.message ?? "账号不可登录", 403);
 
   const user = { userId: storedUser.id, username: storedUser.username, role: storedUser.role };
-  const token = await signToken(user);
-  const response = NextResponse.json({ token, user });
+  const token = await signToken(user, storedUser.updatedAt);
+  const response = NextResponse.json({ user });
   response.cookies.set(AUTH_COOKIE_NAME, token, authCookieOptions);
   return response;
 }

@@ -4,10 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "DATABASE_PATH=:memory: DISABLE_CRON=true next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsx --test tests/**/*.test.ts",
+    "test": "DATABASE_PATH=:memory: DISABLE_CRON=true tsx --test tests/**/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:init": "tsx scripts/init-db.ts"
   },

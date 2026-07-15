@@ -1,7 +1,8 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, inArray } from "drizzle-orm";
 
 import { db } from "./db";
 import { checkinLogs } from "./db/schema";
+import { normalizeUtcTimestamp, parseUtcTimestamp } from "./utils";
 
 type Database = typeof db;
 
@@ -29,6 +30,7 @@ type AccountSummarySource = {
 
 type LogRow = {
   id: number;
+  accountId: number;
   success: boolean;
   message: string | null;
   income: number | null;
@@ -48,7 +50,7 @@ function shanghaiDayBounds(now: Date) {
 }
 
 function isWithinTodayInShanghai(createdAt: string, start: Date, end: Date) {
-  const value = new Date(createdAt);
+  const value = parseUtcTimestamp(createdAt);
   return value >= start && value < end;
 }
 
@@ -67,7 +69,7 @@ function shanghaiDayKey(value: Date | string) {
     month: "2-digit",
     day: "2-digit",
     timeZone: "Asia/Shanghai",
-  }).format(typeof value === "string" ? new Date(value) : value);
+  }).format(typeof value === "string" ? parseUtcTimestamp(value) : value);
 }
 
 function roundMoney(value: number) {
@@ -88,43 +90,56 @@ export function getAccountCheckinSummaries(
   if (uniqueSources.length === 0) return summaries;
 
   const { start, end } = shanghaiDayBounds(clock());
+  const logs = database
+    .select({
+      id: checkinLogs.id,
+      accountId: checkinLogs.accountId,
+      success: checkinLogs.success,
+      message: checkinLogs.message,
+      income: checkinLogs.income,
+      createdAt: checkinLogs.createdAt,
+    })
+    .from(checkinLogs)
+    .where(inArray(checkinLogs.accountId, uniqueSources.map((source) => source.id)))
+    .orderBy(desc(checkinLogs.createdAt), desc(checkinLogs.id))
+    .all() as LogRow[];
+  const logsByAccount = new Map<number, LogRow[]>();
+  for (const log of logs) {
+    const accountLogs = logsByAccount.get(log.accountId) ?? [];
+    accountLogs.push(log);
+    logsByAccount.set(log.accountId, accountLogs);
+  }
+
   for (const source of uniqueSources) {
     const accountId = source.id;
-    const logs = database
-      .select({
-        id: checkinLogs.id,
-        success: checkinLogs.success,
-        message: checkinLogs.message,
-        income: checkinLogs.income,
-        createdAt: checkinLogs.createdAt,
-      })
-      .from(checkinLogs)
-      .where(eq(checkinLogs.accountId, accountId))
-      .orderBy(desc(sql`datetime(${checkinLogs.createdAt})`), desc(checkinLogs.id))
-      .limit(180)
-      .all() as LogRow[];
-
+    const accountLogs = logsByAccount.get(accountId) ?? [];
     const totalCheckinIncome = roundMoney(
-      Number(
-        database
-          .select({ value: sql<number>`coalesce(sum(${checkinLogs.income}), 0)` })
-          .from(checkinLogs)
-          .where(sql`${checkinLogs.accountId} = ${accountId} and ${checkinLogs.success} = 1`)
-          .get()?.value ?? 0,
+      accountLogs.reduce(
+        (total, log) => total + (log.success ? log.income ?? 0 : 0),
+        0,
       ),
     );
     const calendarByDay = new Map<string, CheckinCalendarDay>();
 
-    for (const log of logs.slice().reverse()) {
+    for (const log of accountLogs.slice().reverse()) {
       const day = shanghaiDayKey(log.createdAt);
-      calendarByDay.set(day, {
-        date: day,
-        status: log.success ? "success" : "failed",
-        income: log.success ? log.income : null,
-      });
+      const existing = calendarByDay.get(day);
+      if (log.success) {
+        calendarByDay.set(day, {
+          date: day,
+          status: "success",
+          income: roundMoney((existing?.income ?? 0) + (log.income ?? 0)),
+        });
+      } else if (!existing || existing.status !== "success") {
+        calendarByDay.set(day, { date: day, status: "failed", income: null });
+      }
     }
 
-    const latestTodayIndex = logs.findIndex((log) => isWithinTodayInShanghai(log.createdAt, start, end));
+    const calendar = Array.from(calendarByDay.values()).sort((left, right) =>
+      left.date.localeCompare(right.date));
+    const firstCalendarDay = calendar.at(0)?.date;
+    const latestTodayIndex = accountLogs.findIndex((log) =>
+      isWithinTodayInShanghai(log.createdAt, start, end));
     if (latestTodayIndex === -1) {
       summaries.set(accountId, {
         todayCheckinAt: null,
@@ -132,31 +147,33 @@ export function getAccountCheckinSummaries(
         todayCheckinMessage: null,
         todayCheckinIncome: null,
         totalCheckinIncome,
-        checkinCalendar: Array.from(calendarByDay.values()),
-        checkinCalendarStartMonth: Array.from(calendarByDay.keys()).at(0)
-          ? monthKey(Array.from(calendarByDay.keys()).at(0)!)
+        checkinCalendar: calendar,
+        checkinCalendarStartMonth: firstCalendarDay
+          ? monthKey(firstCalendarDay)
           : monthKey(shanghaiDayKey(clock())),
         checkinCalendarEndMonth: monthKey(shanghaiDayKey(clock())),
       });
       continue;
     }
 
-    const latest = logs[latestTodayIndex]!;
+    const todayLogs = accountLogs.filter((log) =>
+      isWithinTodayInShanghai(log.createdAt, start, end));
+    const latestSuccess = todayLogs.find((log) => log.success);
+    const representative = latestSuccess ?? todayLogs[0]!;
+    const todaySuccesses = todayLogs.filter((log) => log.success);
     const todayIncome = roundMoney(
-      logs
-        .filter((log) => log.success && isWithinTodayInShanghai(log.createdAt, start, end))
-        .reduce((total, log) => total + (log.income ?? 0), 0),
+      todaySuccesses.reduce((total, log) => total + (log.income ?? 0), 0),
     );
 
     summaries.set(accountId, {
-      todayCheckinAt: latest.createdAt,
-      todayCheckinStatus: latest.success ? "success" : "failed",
-      todayCheckinMessage: latest.message,
-      todayCheckinIncome: todayIncome || null,
+      todayCheckinAt: normalizeUtcTimestamp(representative.createdAt),
+      todayCheckinStatus: latestSuccess ? "success" : "failed",
+      todayCheckinMessage: representative.message,
+      todayCheckinIncome: todaySuccesses.length > 0 ? todayIncome : null,
       totalCheckinIncome,
-      checkinCalendar: Array.from(calendarByDay.values()),
-      checkinCalendarStartMonth: Array.from(calendarByDay.keys()).at(0)
-        ? monthKey(Array.from(calendarByDay.keys()).at(0)!)
+      checkinCalendar: calendar,
+      checkinCalendarStartMonth: firstCalendarDay
+        ? monthKey(firstCalendarDay)
         : monthKey(shanghaiDayKey(clock())),
       checkinCalendarEndMonth: monthKey(shanghaiDayKey(clock())),
     });

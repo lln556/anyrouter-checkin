@@ -240,6 +240,8 @@ test("missing scheduled owner mappings are excluded from owners and safely label
     success: false,
     message: "not mapped",
     balance: null,
+    usedQuota: null,
+    income: null,
   }]);
 
   assert.equal(calls.filter((call) => call.url.includes("owner-")).length, 2);

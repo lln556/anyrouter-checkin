@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { db } from "@/lib/db";
 import { accounts } from "@/lib/db/schema";
 import { decrypt, encrypt } from "@/lib/encryption";
 import { createBrowserContext } from "@/lib/playwright-browser";
+import { now } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -54,7 +55,7 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
   if (!parsed.success) return validationError(parsed.error);
 
   const updates: Partial<typeof accounts.$inferInsert> = {
-    updatedAt: new Date().toISOString(),
+    updatedAt: now(),
   };
   if (parsed.data.isActive !== undefined) updates.isActive = parsed.data.isActive;
   if (parsed.data.name !== undefined) updates.anyrouterUsername = parsed.data.name;
@@ -91,16 +92,30 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
       }
       if (parsed.data.session !== undefined) {
         updates.sessionCookie = encrypt(sessionValue);
-        updates.sessionRefreshedAt = new Date().toISOString();
+        updates.sessionRefreshedAt = now();
       }
       updates.apiUser = profile.data.apiUser ?? normalizedApiUser;
       if (profile.data.balance !== null) updates.balance = profile.data.balance;
+      if (profile.data.usedQuota !== null) updates.usedQuota = profile.data.usedQuota;
       if (!parsed.data.name) {
         updates.anyrouterUsername = profile.data.username;
       }
     } finally {
       await context.close().catch(() => undefined);
     }
+  }
+
+  if (updates.anyrouterUsername) {
+    const duplicate = db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(
+        eq(accounts.userId, user.userId),
+        eq(accounts.anyrouterUsername, updates.anyrouterUsername),
+        ne(accounts.id, id),
+      ))
+      .get();
+    if (duplicate) return apiError("该账号备注名已存在，请换一个名称", 409);
   }
 
   const updated = db.update(accounts).set(updates).where(eq(accounts.id, id)).returning().get();

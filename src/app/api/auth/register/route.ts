@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { truncates } from "bcryptjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -7,6 +8,7 @@ import { hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { registrationResponseStatus } from "@/lib/user-approval";
+import { now } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -29,15 +31,25 @@ export async function POST(request: Request) {
   }
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) return validationError(parsed.error);
+  if (truncates(parsed.data.password)) {
+    return apiError("密码 UTF-8 长度不能超过 72 字节");
+  }
 
   const username = parsed.data.username.toLowerCase();
   if (db.select({ id: users.id }).from(users).where(eq(users.username, username)).get()) {
     return apiError("用户名已被使用", 409);
   }
 
+  const timestamp = now();
   const inserted = db
     .insert(users)
-    .values({ username, password: await hashPassword(parsed.data.password), approvalStatus: "pending" })
+    .values({
+      username,
+      password: await hashPassword(parsed.data.password),
+      approvalStatus: "pending",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
     .returning({
       id: users.id,
       username: users.username,

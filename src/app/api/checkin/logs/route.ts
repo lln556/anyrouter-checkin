@@ -7,6 +7,7 @@ import { apiError, validationError } from "@/lib/api";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { accounts, checkinLogs } from "@/lib/db/schema";
+import { normalizeUtcTimestamp } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
     eq(checkinLogs.userId, user.userId),
     parsed.data.accountId ? eq(checkinLogs.accountId, parsed.data.accountId) : undefined,
   );
-  const logs = db
+  const logRows = db
     .select({
       id: checkinLogs.id,
       accountId: checkinLogs.accountId,
@@ -47,6 +48,10 @@ export async function GET(request: NextRequest) {
     .limit(parsed.data.limit)
     .offset(parsed.data.offset)
     .all();
+  const logs = logRows.map((log) => ({
+    ...log,
+    createdAt: normalizeUtcTimestamp(log.createdAt),
+  }));
   const total =
     db
     .select({ count: sql<number>`count(*)` })

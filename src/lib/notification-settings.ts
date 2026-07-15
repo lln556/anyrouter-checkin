@@ -1,8 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import { db } from "./db";
 import { notificationSettings } from "./db/schema";
 import { decrypt, encrypt } from "./encryption";
+import { now } from "./utils";
 import {
   detectWebhookProvider,
   maskWebhookUrl,
@@ -60,7 +61,7 @@ export function createNotificationSettingsRepository(database = db) {
     if (url === undefined) {
       const updated = database
         .update(notificationSettings)
-        .set({ enabled, updatedAt: sql`(datetime('now', 'localtime'))` })
+        .set({ enabled, updatedAt: now() })
         .where(eq(notificationSettings.userId, userId))
         .returning()
         .get();
@@ -76,13 +77,13 @@ export function createNotificationSettingsRepository(database = db) {
 
     return database
       .insert(notificationSettings)
-      .values({ userId, webhookUrl, enabled })
+      .values({ userId, webhookUrl, enabled, createdAt: now(), updatedAt: now() })
       .onConflictDoUpdate({
         target: notificationSettings.userId,
         set: {
           webhookUrl,
           enabled,
-          updatedAt: sql`(datetime('now', 'localtime'))`,
+          updatedAt: now(),
         },
       })
       .returning()

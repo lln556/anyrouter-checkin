@@ -14,8 +14,8 @@ export const users = sqliteTable("users", {
   password: text("password").notNull(),
   role: text("role").notNull().default("user"),
   approvalStatus: text("approval_status").notNull().default("approved"),
-  createdAt: text("created_at").notNull().default(sql`(datetime('now', 'localtime'))`),
-  updatedAt: text("updated_at").notNull().default(sql`(datetime('now', 'localtime'))`),
+  createdAt: text("created_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
 });
 
 export const accounts = sqliteTable(
@@ -37,8 +37,8 @@ export const accounts = sqliteTable(
     lastCheckinStatus: text("last_checkin_status"),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
     extraData: text("extra_data"),
-    createdAt: text("created_at").notNull().default(sql`(datetime('now', 'localtime'))`),
-    updatedAt: text("updated_at").notNull().default(sql`(datetime('now', 'localtime'))`),
+    createdAt: text("created_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
   },
   (table) => ({
     userIdIdx: index("idx_accounts_user_id").on(table.userId),
@@ -64,12 +64,14 @@ export const checkinLogs = sqliteTable(
     balance: real("balance"),
     usedQuota: real("used_quota"),
     income: real("income"),
-    createdAt: text("created_at").notNull().default(sql`(datetime('now', 'localtime'))`),
+    createdAt: text("created_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
   },
   (table) => ({
     accountIdx: index("idx_checkin_logs_account").on(table.accountId),
     userIdx: index("idx_checkin_logs_user").on(table.userId),
     createdAtIdx: index("idx_checkin_logs_date").on(table.createdAt),
+    accountDateIdx: index("idx_checkin_logs_account_date").on(table.accountId, table.createdAt),
+    userDateIdx: index("idx_checkin_logs_user_date").on(table.userId, table.createdAt),
   }),
 );
 
@@ -82,8 +84,8 @@ export const notificationSettings = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     webhookUrl: text("webhook_url").notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-    createdAt: text("created_at").notNull().default(sql`(datetime('now', 'localtime'))`),
-    updatedAt: text("updated_at").notNull().default(sql`(datetime('now', 'localtime'))`),
+    createdAt: text("created_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
   },
   (table) => ({
     userUnique: uniqueIndex("idx_notification_settings_user").on(table.userId),
@@ -93,7 +95,7 @@ export const notificationSettings = sqliteTable(
 export const systemSettings = sqliteTable("system_settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
-  updatedAt: text("updated_at").notNull().default(sql`(datetime('now', 'localtime'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
 });
 
 export type User = typeof users.$inferSelect;

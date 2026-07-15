@@ -94,6 +94,19 @@ export type CheckinLogView = {
   createdAt: string;
 };
 
+export type DashboardSnapshotView = {
+  stats: {
+    activeAccounts: number;
+    todaySuccesses: number;
+    totalBalance: number;
+    totalIncome: number;
+    totalUsedQuota: number;
+  };
+  todayRan: boolean;
+  recentLogs: CheckinLogView[];
+  schedule: CheckinScheduleView;
+};
+
 export type CheckinResultView = {
   accountId: number;
   username: string;

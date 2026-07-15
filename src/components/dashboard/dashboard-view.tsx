@@ -10,14 +10,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { PageHeader } from "@/components/layout/page-header";
 import { apiFetch } from "@/lib/client-api";
-import type { AccountView, CheckinLogView, CheckinResultView } from "@/lib/client-types";
-import { formatDateTime, formatMoney, isTodayInShanghai } from "@/lib/format";
+import type { CheckinResultView, DashboardSnapshotView } from "@/lib/client-types";
+import { formatDateTime, formatMoney } from "@/lib/format";
 import { QuickActions } from "./quick-actions";
 import { StatsCards } from "./stats-cards";
 
 export function DashboardView() {
-  const [accounts, setAccounts] = useState<AccountView[]>([]);
-  const [logs, setLogs] = useState<CheckinLogView[]>([]);
+  const [snapshot, setSnapshot] = useState<DashboardSnapshotView | null>(null);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
@@ -25,12 +24,7 @@ export function DashboardView() {
   const load = useCallback(async () => {
     try {
       setError("");
-      const [accountData, logData] = await Promise.all([
-        apiFetch<{ accounts: AccountView[] }>("/api/accounts"),
-        apiFetch<{ logs: CheckinLogView[] }>("/api/checkin/logs?limit=10"),
-      ]);
-      setAccounts(accountData.accounts);
-      setLogs(logData.logs);
+      setSnapshot(await apiFetch<DashboardSnapshotView>("/api/dashboard"));
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "数据加载失败");
     } finally {
@@ -56,12 +50,11 @@ export function DashboardView() {
     }
   }
 
-  const activeAccounts = accounts.filter((account) => account.isActive);
-  const todaySuccesses = logs.filter((log) => log.success && isTodayInShanghai(log.createdAt)).length;
-  const totalBalance = accounts.reduce((total, account) => total + (account.balance ?? 0), 0);
-  const totalIncome = accounts.reduce((total, account) => total + account.totalCheckinIncome, 0);
-  const totalUsedQuota = accounts.reduce((total, account) => total + (account.usedQuota ?? 0), 0);
-  const todayRan = logs.some((log) => isTodayInShanghai(log.createdAt));
+  const stats = snapshot?.stats;
+  const logs = snapshot?.recentLogs ?? [];
+  const scheduleLabel = snapshot?.schedule.mode === "interval"
+    ? `每 ${snapshot.schedule.intervalHours} 小时`
+    : `${snapshot?.schedule.time ?? "00:05"} CST`;
 
   return (
     <>
@@ -69,14 +62,14 @@ export function DashboardView() {
         eyebrow="Operations overview"
         title="签到概览"
         description="查看账号状态、余额与最近一次自动任务结果。"
-        action={<QuickActions checking={checking} disabled={!activeAccounts.length} onCheckin={() => void runAll()} />}
+        action={<QuickActions checking={checking} disabled={!stats?.activeAccounts} onCheckin={() => void runAll()} />}
       />
 
       <section className="mb-5 overflow-hidden rounded-md border bg-[#13201c] text-white">
         <div className="grid gap-5 px-5 py-5 sm:grid-cols-[180px_1fr_auto] sm:items-center sm:px-6">
           <div>
             <p className="text-xs font-semibold text-white/55">今日签到轨道</p>
-            <p className="mt-1 font-data text-lg font-semibold">00:05 CST</p>
+            <p className="mt-1 font-data text-lg font-semibold">{scheduleLabel}</p>
           </div>
           <div className="relative flex items-center">
             <span className="absolute inset-x-0 h-px bg-white/20" />
@@ -89,7 +82,7 @@ export function DashboardView() {
           </div>
           <div className="sm:text-right">
             <p className="text-xs text-white/55">任务状态</p>
-            <p className="mt-1 text-sm font-semibold text-[#7ee6c2]">{todayRan ? "今日已执行" : "等待执行"}</p>
+            <p className="mt-1 text-sm font-semibold text-[#7ee6c2]">{snapshot?.todayRan ? "今日有记录" : "等待执行"}</p>
           </div>
         </div>
       </section>
@@ -100,11 +93,11 @@ export function DashboardView() {
         <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
       ) : (
         <StatsCards
-          accounts={activeAccounts.length}
-          successes={todaySuccesses}
-          balance={totalBalance}
-          income={totalIncome}
-          usedQuota={totalUsedQuota}
+          accounts={stats?.activeAccounts ?? 0}
+          successes={stats?.todaySuccesses ?? 0}
+          balance={stats?.totalBalance ?? 0}
+          income={stats?.totalIncome ?? 0}
+          usedQuota={stats?.totalUsedQuota ?? 0}
         />
       )}
 

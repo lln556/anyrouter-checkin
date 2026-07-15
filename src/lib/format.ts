@@ -1,3 +1,5 @@
+import { parseUtcTimestamp } from "./utils";
+
 export function formatMoney(value: number | null | undefined) {
   if (value === null || value === undefined) return "--";
   return new Intl.NumberFormat("en-US", {
@@ -25,7 +27,7 @@ export function formatDateTime(value: string | null | undefined) {
     minute: "2-digit",
     hour12: false,
     timeZone: "Asia/Shanghai",
-  }).format(new Date(value));
+  }).format(parseUtcTimestamp(value));
 }
 
 export function isTodayInShanghai(value: string) {
@@ -35,5 +37,5 @@ export function isTodayInShanghai(value: string) {
     day: "2-digit",
     timeZone: "Asia/Shanghai",
   });
-  return formatter.format(new Date(value)) === formatter.format(new Date());
+  return formatter.format(parseUtcTimestamp(value)) === formatter.format(new Date());
 }

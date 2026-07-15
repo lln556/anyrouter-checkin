@@ -12,6 +12,7 @@ import { db } from "@/lib/db";
 import { accounts } from "@/lib/db/schema";
 import { encrypt } from "@/lib/encryption";
 import { createBrowserContext } from "@/lib/playwright-browser";
+import { now } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest) {
       .get();
     if (duplicate) return apiError("该账号备注名已存在，请换一个名称", 409);
 
+    const timestamp = now();
     const inserted = db
       .insert(accounts)
       .values({
@@ -84,13 +86,15 @@ export async function POST(request: NextRequest) {
         anyrouterUsername: displayName,
         sessionCookie: encrypt(normalizedSession),
         apiUser: profile.data.apiUser ?? normalizedApiUser,
-        sessionRefreshedAt: new Date().toISOString(),
+        sessionRefreshedAt: timestamp,
         balance: profile.data.balance,
         usedQuota: profile.data.usedQuota,
         extraData: JSON.stringify({
           initialBalance: profile.data.balance,
           initialUsedQuota: profile.data.usedQuota,
         }),
+        createdAt: timestamp,
+        updatedAt: timestamp,
       })
       .returning()
       .get();

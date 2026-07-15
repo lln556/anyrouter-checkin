@@ -12,6 +12,17 @@ export type AuthUser = {
   role: string;
 };
 
+export type StoredAuthUser = AuthUser & {
+  approvalStatus: string;
+  updatedAt: string;
+};
+
+type VerifiedSession = AuthUser & {
+  sessionVersion: string | null;
+};
+
+type LoadAuthUser = (userId: number) => Promise<StoredAuthUser | null>;
+
 function getJwtSecret() {
   const value = process.env.JWT_SECRET;
   if (!value || value.length < 32) {
@@ -28,8 +39,12 @@ export function verifyPassword(password: string, hash: string) {
   return bcrypt.compare(password, hash);
 }
 
-export function signToken(user: AuthUser) {
-  return new SignJWT({ username: user.username, role: user.role })
+export function signToken(user: AuthUser, sessionVersion?: string) {
+  return new SignJWT({
+    username: user.username,
+    role: user.role,
+    ...(sessionVersion ? { ver: sessionVersion } : {}),
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(String(user.userId))
     .setIssuedAt()
@@ -37,13 +52,27 @@ export function signToken(user: AuthUser) {
     .sign(getJwtSecret());
 }
 
-export async function verifyToken(token: string): Promise<AuthUser> {
+async function verifySession(token: string): Promise<VerifiedSession> {
   const { payload } = await jwtVerify(token, getJwtSecret(), { algorithms: ["HS256"] });
   const userId = Number(payload.sub);
   if (!Number.isInteger(userId) || typeof payload.username !== "string" || typeof payload.role !== "string") {
     throw new Error("Token payload is invalid");
   }
-  return { userId, username: payload.username, role: payload.role };
+  return {
+    userId,
+    username: payload.username,
+    role: payload.role,
+    sessionVersion: typeof payload.ver === "string" ? payload.ver : null,
+  };
+}
+
+export async function verifyToken(token: string): Promise<AuthUser> {
+  const session = await verifySession(token);
+  return {
+    userId: session.userId,
+    username: session.username,
+    role: session.role,
+  };
 }
 
 export function getRequestToken(request: NextRequest) {
@@ -54,11 +83,47 @@ export function getRequestToken(request: NextRequest) {
   return request.cookies.get(AUTH_COOKIE_NAME)?.value ?? null;
 }
 
-export async function getAuthenticatedUser(request: NextRequest) {
+async function loadStoredAuthUser(userId: number): Promise<StoredAuthUser | null> {
+  const [{ db }, { users }, { eq }] = await Promise.all([
+    import("./db"),
+    import("./db/schema"),
+    import("drizzle-orm"),
+  ]);
+  return db
+    .select({
+      userId: users.id,
+      username: users.username,
+      role: users.role,
+      approvalStatus: users.approvalStatus,
+      updatedAt: users.updatedAt,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get() ?? null;
+}
+
+export async function getAuthenticatedUser(
+  request: NextRequest,
+  loadUser: LoadAuthUser = loadStoredAuthUser,
+) {
   const token = getRequestToken(request);
   if (!token) return null;
   try {
-    return await verifyToken(token);
+    const session = await verifySession(token);
+    if (!session.sessionVersion) return null;
+    const stored = await loadUser(session.userId);
+    if (
+      !stored ||
+      stored.approvalStatus !== "approved" ||
+      stored.updatedAt !== session.sessionVersion
+    ) {
+      return null;
+    }
+    return {
+      userId: stored.userId,
+      username: stored.username,
+      role: stored.role,
+    };
   } catch {
     return null;
   }

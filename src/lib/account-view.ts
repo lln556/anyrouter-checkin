@@ -1,5 +1,6 @@
 import type { Account } from "./db/schema";
 import type { AccountCheckinSummary } from "./checkin-summary";
+import { normalizeUtcTimestamp } from "./utils";
 
 const emptySummary: AccountCheckinSummary = {
   todayCheckinAt: null,
@@ -27,7 +28,7 @@ export function toAccountView(account: Account, summary: AccountCheckinSummary =
     apiUser: account.apiUser,
     balance: account.balance,
     usedQuota: account.usedQuota,
-    lastCheckinAt: account.lastCheckinAt,
+    lastCheckinAt: normalizeUtcTimestamp(account.lastCheckinAt),
     lastCheckinStatus: account.lastCheckinStatus,
     todayCheckinAt: summary.todayCheckinAt,
     todayCheckinStatus: summary.todayCheckinStatus,
@@ -38,9 +39,9 @@ export function toAccountView(account: Account, summary: AccountCheckinSummary =
     checkinCalendarStartMonth: summary.checkinCalendarStartMonth,
     checkinCalendarEndMonth: summary.checkinCalendarEndMonth,
     isActive: account.isActive,
-    sessionRefreshedAt: account.sessionRefreshedAt,
+    sessionRefreshedAt: normalizeUtcTimestamp(account.sessionRefreshedAt),
     extraData,
-    createdAt: account.createdAt,
+    createdAt: normalizeUtcTimestamp(account.createdAt),
     updatedAt: account.updatedAt,
   };
 }

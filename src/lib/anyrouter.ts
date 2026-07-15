@@ -259,11 +259,9 @@ export function parseProfilePayload(body: unknown): AnyRouterProfile | null {
   };
 }
 
-async function preparePage(context: BrowserContext) {
-  const page = await context.newPage();
-  await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 30_000 });
-  await page.waitForTimeout(3_000);
-  return page;
+async function preparePage(page: Page) {
+  await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
 }
 
 async function browserFetch(
@@ -420,14 +418,68 @@ async function withCredentialsPage<T>(
   credentials: AnyRouterCredentials,
   task: (page: Page, apiUser: string) => Promise<T>,
 ): Promise<T> {
-  const page = await preparePage(context);
+  const page = await context.newPage();
   try {
     const installed = await installCredentials(context, page, credentials);
+    await preparePage(page);
     return await task(page, installed.apiUser);
   } finally {
     await page.unroute("**/api/**").catch(() => undefined);
     await page.close().catch(() => undefined);
   }
+}
+
+export type AnyRouterCheckinExecution = AnyRouterResult<{
+  before: AnyRouterAccountStats | null;
+  after: AnyRouterAccountStats | null;
+}>;
+
+async function fetchAccountStats(page: Page, apiUser: string) {
+  const response = await browserFetch(page, "/api/user/self", { method: "GET", apiUser });
+  const stats = parseAccountStatsPayload(response.body);
+  return {
+    response,
+    stats: response.ok && stats.balance !== null ? stats : null,
+    message: readMessage(response.body, response.text || `Balance returned HTTP ${response.status}`),
+  };
+}
+
+export async function checkinAnyRouterWithStats(
+  context: BrowserContext,
+  credentials: AnyRouterCredentials,
+): Promise<AnyRouterCheckinExecution> {
+  return withCredentialsPage(context, credentials, async (page, apiUser) => {
+    const before = await fetchAccountStats(page, apiUser);
+    if (isAuthenticationFailure(before.response.status, before.response.body)) {
+      return {
+        success: false,
+        status: before.response.status,
+        message: before.message,
+        data: { before: null, after: null },
+      };
+    }
+
+    const checkin = await browserFetch(page, "/api/user/sign_in", {
+      method: "POST",
+      body: {},
+      apiUser,
+    });
+    const success = checkin.ok && isCheckinSuccessful(checkin.body);
+    const message = readMessage(
+      checkin.body,
+      checkin.text || `Check-in returned HTTP ${checkin.status}`,
+    );
+    let after: AnyRouterAccountStats | null = null;
+    if (success) {
+      after = (await fetchAccountStats(page, apiUser)).stats;
+    }
+    return {
+      success,
+      status: checkin.status,
+      message,
+      data: { before: before.stats, after },
+    };
+  });
 }
 
 export async function checkinAnyRouter(
@@ -453,13 +505,16 @@ export async function getAnyRouterBalance(
   credentials: AnyRouterCredentials,
 ): Promise<AnyRouterResult<AnyRouterAccountStats>> {
   return withCredentialsPage(context, credentials, async (page, apiUser) => {
-    const response = await browserFetch(page, "/api/user/self", { method: "GET", apiUser });
-    const stats = parseAccountStatsPayload(response.body);
-    const message = readMessage(response.body, response.text || `Balance returned HTTP ${response.status}`);
-    if (!response.ok || stats.balance === null) {
-      return { success: false, status: response.status, message };
+    const result = await fetchAccountStats(page, apiUser);
+    if (!result.stats) {
+      return { success: false, status: result.response.status, message: result.message };
     }
-    return { success: true, status: response.status, message, data: stats };
+    return {
+      success: true,
+      status: result.response.status,
+      message: result.message,
+      data: result.stats,
+    };
   });
 }
 

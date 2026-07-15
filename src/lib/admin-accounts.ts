@@ -3,6 +3,7 @@ import { count, desc, eq } from "drizzle-orm";
 import type { AuthUser } from "./auth";
 import { getAccountCheckinSummaries, type AccountCheckinSummary } from "./checkin-summary";
 import { accounts, users } from "./db/schema";
+import { normalizeUtcTimestamp } from "./utils";
 
 export type PlatformAccountView = {
   id: number;
@@ -142,9 +143,9 @@ export async function listPlatformAccounts(
       balance: account.balance,
       usedQuota: account.usedQuota,
       isActive: account.isActive,
-      lastCheckinAt: account.lastCheckinAt,
+      lastCheckinAt: normalizeUtcTimestamp(account.lastCheckinAt),
       lastCheckinStatus: account.lastCheckinStatus,
-      createdAt: account.createdAt,
+      createdAt: normalizeUtcTimestamp(account.createdAt) ?? account.createdAt,
       todayCheckinAt: summary.todayCheckinAt,
       todayCheckinStatus: summary.todayCheckinStatus,
       todayCheckinMessage: summary.todayCheckinMessage,

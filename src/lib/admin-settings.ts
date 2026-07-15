@@ -1,7 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { now } from "./utils";
+import { normalizeUtcTimestamp, now } from "./utils";
 
 import type { AuthUser } from "./auth";
 import { db } from "./db";
@@ -215,7 +215,11 @@ export function createUserApprovalRepository(database = db): UserApprovalReposit
         .from(users)
         .where(eq(users.approvalStatus, "pending"))
         .orderBy(asc(users.createdAt), asc(users.id))
-        .all() as PendingUserView[];
+        .all()
+        .map((user) => ({
+          ...user,
+          createdAt: normalizeUtcTimestamp(user.createdAt) ?? user.createdAt,
+        })) as PendingUserView[];
     },
     setApprovalStatus(userId, status) {
       const updated = database

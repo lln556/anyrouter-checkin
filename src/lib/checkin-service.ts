@@ -3,7 +3,7 @@ import type { BrowserContext } from "playwright";
 
 import { now } from "./utils";
 import {
-  checkinAnyRouter,
+  checkinAnyRouterWithStats,
   getAnyRouterBalance,
   isAuthenticationFailure,
   type AnyRouterCredentials,
@@ -86,7 +86,7 @@ export async function checkinAccount(
       return persistResult(account, result);
     }
 
-    const checkin = await checkinAnyRouter(context, credentials);
+    const checkin = await checkinAnyRouterWithStats(context, credentials);
     if (isAuthenticationFailure(checkin.status, { message: checkin.message })) {
       result = {
         accountId: account.id,
@@ -100,16 +100,16 @@ export async function checkinAccount(
       return persistResult(account, result);
     }
 
-    let balance = account.balance;
-    let usedQuota = account.usedQuota;
+    const balance = checkin.data?.after?.balance ?? account.balance;
+    const usedQuota = checkin.data?.after?.usedQuota ?? account.usedQuota;
     let income: number | null = null;
-    if (checkin.success) {
-      const balanceResult = await getAnyRouterBalance(context, credentials);
-      if (balanceResult.success && balanceResult.data) {
-        balance = balanceResult.data.balance;
-        usedQuota = balanceResult.data.usedQuota ?? account.usedQuota;
-        income = computeCheckinIncome(account.balance, account.usedQuota, balance, usedQuota);
-      }
+    if (checkin.success && checkin.data?.before && checkin.data.after) {
+      income = computeCheckinIncome(
+        checkin.data.before.balance,
+        checkin.data.before.usedQuota,
+        checkin.data.after.balance,
+        checkin.data.after.usedQuota,
+      );
     }
 
     result = {
@@ -169,6 +169,7 @@ function persistResult(account: Account, result: CheckinServiceResult) {
         balance: result.balance,
         usedQuota: result.usedQuota,
         income: result.income,
+        createdAt: timestamp,
       })
       .run();
     tx.update(accounts)
@@ -201,16 +202,19 @@ export async function checkinAllActiveAccounts() {
 
 async function checkinAccountList(accountList: Account[]) {
   if (accountList.length === 0) return [];
-  const context = await createBrowserContext();
-  try {
-    const results: CheckinServiceResult[] = [];
-    for (const account of accountList) {
-      results.push(await checkinAccount(account, context));
-    }
-    return results;
-  } finally {
-    await context.close().catch(() => undefined);
-  }
+  const results = new Array<CheckinServiceResult>(accountList.length);
+  const concurrency = Math.min(2, accountList.length);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (nextIndex < accountList.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await checkinAccount(accountList[index]!);
+      }
+    }),
+  );
+  return results;
 }
 
 export async function getOwnedAccount(accountId: number, userId: number) {

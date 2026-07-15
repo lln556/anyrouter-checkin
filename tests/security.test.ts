@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { NextRequest } from "next/server";
 
 import { decrypt, encrypt } from "../src/lib/encryption";
-import { hashPassword, signToken, verifyPassword, verifyToken } from "../src/lib/auth";
+import {
+  AUTH_COOKIE_NAME,
+  getAuthenticatedUser,
+  hashPassword,
+  signToken,
+  verifyPassword,
+  verifyToken,
+} from "../src/lib/auth";
 import {
   extractSessionFromLogin,
   isAuthenticationFailure,
@@ -39,6 +47,31 @@ test("JWT round trips the authenticated user", async () => {
   const user = { userId: 42, username: "operator", role: "user" };
   const token = await signToken(user);
   assert.deepEqual(await verifyToken(token), user);
+});
+
+test("authenticated sessions use current database approval, role, and version", async () => {
+  const user = { userId: 42, username: "operator", role: "user" };
+  const token = await signToken(user, "version-1");
+  const request = new NextRequest("http://localhost/api/auth/me", {
+    headers: { cookie: `${AUTH_COOKIE_NAME}=${token}` },
+  });
+  const approved = await getAuthenticatedUser(request, async () => ({
+    ...user,
+    role: "admin",
+    approvalStatus: "approved",
+    updatedAt: "version-1",
+  }));
+  assert.deepEqual(approved, { ...user, role: "admin" });
+  assert.equal(await getAuthenticatedUser(request, async () => ({
+    ...user,
+    approvalStatus: "rejected",
+    updatedAt: "version-1",
+  })), null);
+  assert.equal(await getAuthenticatedUser(request, async () => ({
+    ...user,
+    approvalStatus: "approved",
+    updatedAt: "version-2",
+  })), null);
 });
 
 test("AnyRouter response parsers handle supported payload shapes", () => {

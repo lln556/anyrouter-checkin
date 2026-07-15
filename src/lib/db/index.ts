@@ -4,6 +4,7 @@ import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 
+import { normalizeUtcTimestamp, now } from "../utils";
 import * as schema from "./schema";
 
 const databasePath = process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "anyrouter.db");
@@ -51,8 +52,8 @@ function rebuildAccountsTable(selectSql: string) {
       last_checkin_status TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
       extra_data TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     INSERT INTO accounts_new (
       id, user_id, anyrouter_username, session_cookie, api_user, session_refreshed_at,
@@ -115,6 +116,77 @@ function ensureColumn(tableName: string, columnName: string, definition: string)
   }
 }
 
+const TIMESTAMP_MIGRATION_KEY = "timestamp_format_v2";
+const LAST_CHECKIN_REPAIR_KEY = "timestamp_format_v3";
+
+function migrateLegacyTimestamps() {
+  const migrated = sqlite
+    .prepare("SELECT value FROM system_settings WHERE key = ?")
+    .get(TIMESTAMP_MIGRATION_KEY) as { value: string } | undefined;
+  if (migrated) return;
+
+  const migrate = sqlite.transaction(() => {
+    for (const [table, column] of [
+      ["users", "created_at"],
+      ["accounts", "created_at"],
+      ["checkin_logs", "created_at"],
+      ["notification_settings", "created_at"],
+    ] as const) {
+      const rows = sqlite
+        .prepare(`SELECT rowid AS id, ${column} AS value FROM ${table}`)
+        .all() as Array<{ id: number; value: string }>;
+      const update = sqlite.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
+      for (const row of rows) {
+        const normalized = normalizeUtcTimestamp(row.value);
+        if (normalized && normalized !== row.value) update.run(normalized, row.id);
+      }
+    }
+
+    const checkinRows = sqlite
+      .prepare("SELECT id, last_checkin_at AS value FROM accounts WHERE last_checkin_at IS NOT NULL")
+      .all() as Array<{ id: number; value: string }>;
+    const updateCheckin = sqlite.prepare("UPDATE accounts SET last_checkin_at = ? WHERE id = ?");
+    for (const row of checkinRows) {
+      const normalized = normalizeUtcTimestamp(row.value);
+      if (normalized && normalized !== row.value) updateCheckin.run(normalized, row.id);
+    }
+
+    sqlite.prepare(
+      "INSERT INTO system_settings (key, value, updated_at) VALUES (?, ?, ?)",
+    ).run(TIMESTAMP_MIGRATION_KEY, "utc-last-checkin", now());
+  });
+  migrate();
+}
+
+function repairV2LastCheckinTimestamps() {
+  const repaired = sqlite
+    .prepare("SELECT value FROM system_settings WHERE key = ?")
+    .get(LAST_CHECKIN_REPAIR_KEY) as { value: string } | undefined;
+  if (repaired) return;
+  const migration = sqlite
+    .prepare("SELECT value FROM system_settings WHERE key = ?")
+    .get(TIMESTAMP_MIGRATION_KEY) as { value: string } | undefined;
+
+  const repair = sqlite.transaction(() => {
+    if (migration?.value === "complete") {
+      const rows = sqlite
+        .prepare("SELECT id, last_checkin_at AS value FROM accounts WHERE last_checkin_at IS NOT NULL")
+        .all() as Array<{ id: number; value: string }>;
+      const update = sqlite.prepare("UPDATE accounts SET last_checkin_at = ? WHERE id = ?");
+      for (const row of rows) {
+        const parsed = new Date(row.value);
+        if (!Number.isNaN(parsed.getTime())) {
+          update.run(new Date(parsed.getTime() + 8 * 60 * 60 * 1000).toISOString(), row.id);
+        }
+      }
+    }
+    sqlite.prepare(
+      "INSERT INTO system_settings (key, value, updated_at) VALUES (?, ?, ?)",
+    ).run(LAST_CHECKIN_REPAIR_KEY, "complete", now());
+  });
+  repair();
+}
+
 export function initializeDatabase() {
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -123,8 +195,8 @@ export function initializeDatabase() {
       password TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'user',
       approval_status TEXT NOT NULL DEFAULT 'approved',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
 
     CREATE TABLE IF NOT EXISTS accounts (
@@ -140,8 +212,8 @@ export function initializeDatabase() {
       last_checkin_status TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
       extra_data TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
 
     CREATE TABLE IF NOT EXISTS checkin_logs (
@@ -153,7 +225,7 @@ export function initializeDatabase() {
       balance REAL,
       used_quota REAL,
       income REAL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
 
     CREATE TABLE IF NOT EXISTS notification_settings (
@@ -161,14 +233,14 @@ export function initializeDatabase() {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       webhook_url TEXT NOT NULL,
       enabled INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
 
     CREATE TABLE IF NOT EXISTS system_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
 
     CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts(user_id);
@@ -177,6 +249,10 @@ export function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_checkin_logs_account ON checkin_logs(account_id);
     CREATE INDEX IF NOT EXISTS idx_checkin_logs_user ON checkin_logs(user_id);
     CREATE INDEX IF NOT EXISTS idx_checkin_logs_date ON checkin_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_checkin_logs_account_date
+      ON checkin_logs(account_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_checkin_logs_user_date
+      ON checkin_logs(user_id, created_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_settings_user
       ON notification_settings(user_id);
   `);
@@ -186,6 +262,8 @@ export function initializeDatabase() {
   ensureColumn("checkin_logs", "used_quota", "REAL");
   ensureColumn("checkin_logs", "income", "REAL");
   migrateAccountsTable();
+  migrateLegacyTimestamps();
+  repairV2LastCheckinTimestamps();
 }
 
 initializeDatabase();
