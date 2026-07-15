@@ -8,6 +8,14 @@ export function formatMoney(value: number | null | undefined) {
   }).format(value);
 }
 
+export function formatSignedMoney(value: number | null | undefined) {
+  if (value === null || value === undefined) return null;
+  const formatted = formatMoney(Math.abs(value));
+  if (value > 0) return `+${formatted}`;
+  if (value < 0) return `-${formatted}`;
+  return `±${formatted}`;
+}
+
 export function formatDateTime(value: string | null | undefined) {
   if (!value) return "从未";
   return new Intl.DateTimeFormat("zh-CN", {

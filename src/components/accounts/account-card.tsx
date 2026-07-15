@@ -5,12 +5,44 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { UpdateSessionDialog } from "@/components/accounts/update-session-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { apiFetch } from "@/lib/client-api";
 import type { AccountView, CheckinResultView } from "@/lib/client-types";
-import { formatDateTime, formatMoney } from "@/lib/format";
+import { formatDateTime, formatMoney, formatSignedMoney } from "@/lib/format";
+
+function BalanceDeltaBadge({ value }: { value: number | null }) {
+  const label = formatSignedMoney(value);
+  if (!label) return null;
+  const positive = value !== null && value > 0;
+  const negative = value !== null && value < 0;
+  return (
+    <Badge
+      className={
+        positive
+          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+          : negative
+            ? "border-red-200 bg-red-50 text-red-700"
+            : "border-neutral-200 bg-neutral-50 text-neutral-600"
+      }
+    >
+      {label}
+    </Badge>
+  );
+}
+
+function TodayCheckin({ account }: { account: AccountView }) {
+  return (
+    <div className="mt-1 flex min-w-0 items-center gap-2">
+      <StatusBadge idle={!account.todayCheckinStatus} success={account.todayCheckinStatus === "success"} />
+      <span className="font-data truncate text-xs text-muted-foreground">
+        {formatDateTime(account.todayCheckinAt)}
+      </span>
+    </div>
+  );
+}
 
 export function AccountCard({ account, onChanged }: { account: AccountView; onChanged: () => Promise<void> }) {
   const [action, setAction] = useState<"checkin" | "balance" | "delete" | "toggle" | null>(null);
@@ -65,10 +97,17 @@ export function AccountCard({ account, onChanged }: { account: AccountView; onCh
               />
             </div>
           </div>
-          <div className="mt-6 grid grid-cols-2 gap-5 border-t pt-5">
+          <div className="mt-6 grid grid-cols-2 gap-5 border-t pt-5 md:grid-cols-3">
             <div>
               <p className="text-xs text-muted-foreground">当前余额</p>
-              <p className="font-data mt-1 text-xl font-semibold">{formatMoney(account.balance)}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <p className="font-data text-xl font-semibold">{formatMoney(account.balance)}</p>
+                <BalanceDeltaBadge value={account.balanceDelta} />
+              </div>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">今日签到</p>
+              <TodayCheckin account={account} />
             </div>
             <div>
               <p className="text-xs text-muted-foreground">最后签到</p>
