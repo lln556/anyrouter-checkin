@@ -77,7 +77,7 @@ test("single sends an isolated owner payload and an owner-labelled payload to ev
   assert.equal(calls.length, 3);
   assert.deepEqual(calls[0].notification, {
     event: "single",
-    occurredAt: "2026-07-14T08:00:00.000Z",
+    occurredAt: "2026-07-14 16:00:00",
     total: 1,
     succeeded: 1,
     failed: 0,

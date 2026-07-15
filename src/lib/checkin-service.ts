@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { BrowserContext } from "playwright";
 
+import { now } from "./utils";
 import {
   checkinAnyRouter,
   getAnyRouterBalance,
@@ -119,7 +120,7 @@ export async function checkinAccount(
 }
 
 function persistResult(account: Account, result: CheckinServiceResult) {
-  const now = new Date().toISOString();
+  const now = now();
   db.transaction((tx) => {
     tx.insert(checkinLogs)
       .values({
@@ -211,7 +212,7 @@ export async function refreshAccountBalance(
       return { accountId: account.id, success: false, message: result.message, balance: account.balance };
     }
     db.update(accounts)
-      .set({ balance: result.data.balance, updatedAt: new Date().toISOString() })
+      .set({ balance: result.data.balance, updatedAt: now() })
       .where(eq(accounts.id, account.id))
       .run();
     return {

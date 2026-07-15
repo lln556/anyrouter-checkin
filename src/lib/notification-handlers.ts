@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { getAuthenticatedUser, type AuthUser } from "./auth";
+import { now } from "./utils";
 import {
   createNotificationSettingsRepository,
   type NotificationSettingView,
@@ -128,7 +129,7 @@ export function createNotificationSettingsHandlers({
 function createTestNotification(): CheckinNotification {
   return {
     event: "test",
-    occurredAt: new Date().toISOString(),
+    occurredAt: now(),
     total: 1,
     succeeded: 1,
     failed: 0,

@@ -1,6 +1,8 @@
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 
+import { now } from "./utils";
+
 import type { AuthUser } from "./auth";
 import { db } from "./db";
 import { systemSettings, users } from "./db/schema";
@@ -189,10 +191,10 @@ export function createAdminSettingsRepository(database = db): ProxySettingsRepos
     setProxyUrl(value) {
       database
         .insert(systemSettings)
-        .values({ key: PROXY_SETTING_KEY, value: value ?? "", updatedAt: new Date().toISOString() })
+        .values({ key: PROXY_SETTING_KEY, value: value ?? "", updatedAt: now() })
         .onConflictDoUpdate({
           target: systemSettings.key,
-          set: { value: value ?? "", updatedAt: new Date().toISOString() },
+          set: { value: value ?? "", updatedAt: now() },
         })
         .run();
     },
@@ -218,7 +220,7 @@ export function createUserApprovalRepository(database = db): UserApprovalReposit
     setApprovalStatus(userId, status) {
       const updated = database
         .update(users)
-        .set({ approvalStatus: status, updatedAt: new Date().toISOString() })
+        .set({ approvalStatus: status, updatedAt: now() })
         .where(eq(users.id, userId))
         .returning({ id: users.id })
         .get();

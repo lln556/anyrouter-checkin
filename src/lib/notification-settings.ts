@@ -60,7 +60,7 @@ export function createNotificationSettingsRepository(database = db) {
     if (url === undefined) {
       const updated = database
         .update(notificationSettings)
-        .set({ enabled, updatedAt: sql`(datetime('now'))` })
+        .set({ enabled, updatedAt: sql`(datetime('now', 'localtime'))` })
         .where(eq(notificationSettings.userId, userId))
         .returning()
         .get();
@@ -82,7 +82,7 @@ export function createNotificationSettingsRepository(database = db) {
         set: {
           webhookUrl,
           enabled,
-          updatedAt: sql`(datetime('now'))`,
+          updatedAt: sql`(datetime('now', 'localtime'))`,
         },
       })
       .returning()
