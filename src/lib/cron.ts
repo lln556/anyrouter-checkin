@@ -1,5 +1,6 @@
 import cron, { type ScheduledTask } from "node-cron";
 
+import { getEffectiveCronSchedule } from "./checkin-schedule";
 import type { CheckinServiceResult } from "./checkin-service";
 import { formatLocalTime } from "./utils";
 
