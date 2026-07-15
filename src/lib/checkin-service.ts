@@ -120,7 +120,7 @@ export async function checkinAccount(
 }
 
 function persistResult(account: Account, result: CheckinServiceResult) {
-  const now = now();
+  const timestamp = now();
   db.transaction((tx) => {
     tx.insert(checkinLogs)
       .values({
@@ -134,9 +134,9 @@ function persistResult(account: Account, result: CheckinServiceResult) {
     tx.update(accounts)
       .set({
         balance: result.balance,
-        lastCheckinAt: result.success ? now : account.lastCheckinAt,
+        lastCheckinAt: result.success ? timestamp : account.lastCheckinAt,
         lastCheckinStatus: result.success ? "success" : "failed",
-        updatedAt: now,
+        updatedAt: timestamp,
       })
       .where(eq(accounts.id, account.id))
       .run();
