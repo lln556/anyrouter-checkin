@@ -9,6 +9,7 @@ import {
   isCheckinSuccessful,
   normalizeApiUser,
   normalizeSession,
+  parseAccountStatsPayload,
   parseBalancePayload,
   parseProfilePayload,
   parseSessionCookie,
@@ -60,12 +61,18 @@ test("AnyRouter response parsers handle supported payload shapes", () => {
     serialized: "session=abc.def-ghi",
   });
   assert.equal(parseBalancePayload({ data: { quota: 1_250_000 } }), 2.5);
-  assert.deepEqual(parseProfilePayload({ data: { id: 12345, username: "alice", quota: 500_000 } }), {
+  assert.deepEqual(parseAccountStatsPayload({ data: { quota: 1_250_000, used_quota: 250_000 } }), {
+    balance: 2.5,
+    usedQuota: 0.5,
+  });
+  assert.deepEqual(parseProfilePayload({ data: { id: 12345, username: "alice", quota: 500_000, used_quota: 250_000 } }), {
     username: "alice",
     balance: 1,
+    usedQuota: 0.5,
     apiUser: "12345",
   });
   assert.equal(isCheckinSuccessful({ message: "今日已签到" }), true);
   assert.equal(isAuthenticationFailure(200, { message: "请登录后重试" }), true);
   assert.equal(isAuthenticationFailure(200, { message: "无权进行此操作，未提供 New-Api-User" }), true);
+  assert.equal(isAuthenticationFailure(403, { message: "AnyRouter 防护/限流拦截（http_ratelimit）" }), false);
 });

@@ -17,13 +17,15 @@ const account: PlatformAccountView = {
   username: "platform-user",
   ownerUsername: "owner",
   balance: 42.5,
+  usedQuota: 12.5,
   isActive: true,
   lastCheckinAt: "2026-07-14T08:00:00.000Z",
   lastCheckinStatus: "success",
   todayCheckinAt: "2026-07-14T08:00:00.000Z",
   todayCheckinStatus: "success",
   todayCheckinMessage: "ok",
-  balanceDelta: 2.5,
+  todayCheckinIncome: 5,
+  totalCheckinIncome: 15,
   createdAt: "2026-07-01T00:00:00.000Z",
 };
 
@@ -169,6 +171,7 @@ test("repository joins owners, orders deterministically, paginates, and projects
       api_user TEXT NOT NULL,
       session_refreshed_at TEXT,
       balance REAL,
+      used_quota REAL,
       last_checkin_at TEXT,
       last_checkin_status TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
@@ -183,6 +186,8 @@ test("repository joins owners, orders deterministically, paginates, and projects
       success INTEGER NOT NULL,
       message TEXT,
       balance REAL,
+      used_quota REAL,
+      income REAL,
       created_at TEXT NOT NULL
     );
   `);
@@ -193,17 +198,17 @@ test("repository joins owners, orders deterministically, paginates, and projects
     INSERT INTO accounts (
       id, user_id, anyrouter_username, session_cookie, api_user,
       session_refreshed_at, balance, last_checkin_at, last_checkin_status,
-      is_active, extra_data, created_at, updated_at
+      is_active, used_quota, extra_data, created_at, updated_at
     ) VALUES
-      (1, 1, 'old', 'session-old', 'api-old', 'secret-refresh', 1.5, NULL, NULL, 1, 'secret-extra', '2026-01-01', '2026-07-14'),
-      (2, 1, 'new-lower-id', 'session-two', 'api-two', NULL, 2.5, '2026-07-13', 'failed', 0, 'private-two', '2026-07-01', '2026-07-14'),
-      (3, 2, 'new-higher-id', 'session-three', 'api-three', NULL, 3.5, '2026-07-14', 'success', 1, 'private-three', '2026-07-01', '2026-07-14'),
-      (4, 999, 'orphan', 'session-orphan', 'api-orphan', NULL, 4.5, NULL, NULL, 1, 'private-orphan', '2026-07-02', '2026-07-14');
-    INSERT INTO checkin_logs (id, account_id, user_id, success, message, balance, created_at) VALUES
-      (1, 3, 2, 1, 'yesterday', 1.25, '2026-07-13T22:00:00.000Z'),
-      (2, 3, 2, 0, 'expired', 2.25, '2026-07-14T16:10:00.000Z'),
-      (3, 3, 2, 1, 'ok', 3.50, '2026-07-14T18:10:00.000Z'),
-      (4, 2, 1, 0, 'old failure', 2.50, '2026-07-13T08:00:00.000Z');
+      (1, 1, 'old', 'session-old', 'api-old', 'secret-refresh', 1.5, NULL, NULL, 1, 0.5, 'secret-extra', '2026-01-01', '2026-07-14'),
+      (2, 1, 'new-lower-id', 'session-two', 'api-two', NULL, 2.5, '2026-07-13', 'failed', 0, 1.5, 'private-two', '2026-07-01', '2026-07-14'),
+      (3, 2, 'new-higher-id', 'session-three', 'api-three', NULL, 3.5, '2026-07-14', 'success', 1, 2.5, 'private-three', '2026-07-01', '2026-07-14'),
+      (4, 999, 'orphan', 'session-orphan', 'api-orphan', NULL, 4.5, NULL, NULL, 1, 3.5, 'private-orphan', '2026-07-02', '2026-07-14');
+    INSERT INTO checkin_logs (id, account_id, user_id, success, message, balance, used_quota, income, created_at) VALUES
+      (1, 3, 2, 1, 'yesterday', 1.25, 1, 5, '2026-07-13T22:00:00.000Z'),
+      (2, 3, 2, 0, 'expired', 2.25, 2, NULL, '2026-07-14T16:10:00.000Z'),
+      (3, 3, 2, 1, 'ok', 3.50, 2.5, 5, '2026-07-14T18:10:00.000Z'),
+      (4, 2, 1, 0, 'old failure', 2.50, 1.5, NULL, '2026-07-13T08:00:00.000Z');
   `);
   const database = drizzle(sqlite, { schema });
 
@@ -220,12 +225,13 @@ test("repository joins owners, orders deterministically, paginates, and projects
     assert.equal(firstPage.accounts[0]?.todayCheckinStatus, "success");
     assert.equal(firstPage.accounts[0]?.todayCheckinAt, "2026-07-14T18:10:00.000Z");
     assert.equal(firstPage.accounts[0]?.todayCheckinMessage, "ok");
-    assert.equal(firstPage.accounts[0]?.balanceDelta, 1.25);
+    assert.equal(firstPage.accounts[0]?.todayCheckinIncome, 5);
+    assert.equal(firstPage.accounts[0]?.totalCheckinIncome, 10);
+    assert.equal(firstPage.accounts[0]?.usedQuota, 2.5);
     assert.equal(firstPage.accounts[1]?.todayCheckinStatus, null);
-    assert.equal(firstPage.accounts[1]?.balanceDelta, null);
+    assert.equal(firstPage.accounts[1]?.todayCheckinIncome, null);
     assert.deepEqual(Object.keys(firstPage.accounts[0] ?? {}).sort(), [
       "balance",
-      "balanceDelta",
       "createdAt",
       "id",
       "isActive",
@@ -233,8 +239,11 @@ test("repository joins owners, orders deterministically, paginates, and projects
       "lastCheckinStatus",
       "ownerUsername",
       "todayCheckinAt",
+      "todayCheckinIncome",
       "todayCheckinMessage",
       "todayCheckinStatus",
+      "totalCheckinIncome",
+      "usedQuota",
       "username",
     ]);
     assert.doesNotMatch(JSON.stringify(firstPage), /session-|api-|private-|owner-secret|secret-refresh/);

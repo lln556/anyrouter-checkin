@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     .where(eq(accounts.userId, user.userId))
     .orderBy(desc(accounts.createdAt))
     .all();
-  const summaries = getAccountCheckinSummaries(rows.map((account) => account.id));
+  const summaries = getAccountCheckinSummaries(rows);
   return NextResponse.json({
     accounts: rows.map((account) => toAccountView(account, summaries.get(account.id))),
   });
@@ -86,6 +86,11 @@ export async function POST(request: NextRequest) {
         apiUser: profile.data.apiUser ?? normalizedApiUser,
         sessionRefreshedAt: new Date().toISOString(),
         balance: profile.data.balance,
+        usedQuota: profile.data.usedQuota,
+        extraData: JSON.stringify({
+          initialBalance: profile.data.balance,
+          initialUsedQuota: profile.data.usedQuota,
+        }),
       })
       .returning()
       .get();

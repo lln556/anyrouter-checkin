@@ -9,13 +9,15 @@ export type PlatformAccountView = {
   username: string;
   ownerUsername: string;
   balance: number | null;
+  usedQuota: number | null;
   isActive: boolean;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
   todayCheckinAt: string | null;
   todayCheckinStatus: "success" | "failed" | null;
   todayCheckinMessage: string | null;
-  balanceDelta: number | null;
+  todayCheckinIncome: number | null;
+  totalCheckinIncome: number;
   createdAt: string;
 };
 
@@ -105,9 +107,11 @@ export async function listPlatformAccounts(
         username: accounts.anyrouterUsername,
         ownerUsername: users.username,
         balance: accounts.balance,
+        usedQuota: accounts.usedQuota,
         isActive: accounts.isActive,
         lastCheckinAt: accounts.lastCheckinAt,
         lastCheckinStatus: accounts.lastCheckinStatus,
+        extraData: accounts.extraData,
         createdAt: accounts.createdAt,
       })
       .from(accounts)
@@ -124,16 +128,30 @@ export async function listPlatformAccounts(
     return { accounts: selectedAccounts, total };
   });
   const summaries = getAccountCheckinSummaries(
-    result.accounts.map((account) => account.id),
+    result.accounts,
     targetDatabase,
     clock,
   );
   return {
-    accounts: result.accounts.map((account) => ({
-      ...account,
-      ...emptySummary(),
-      ...summaries.get(account.id),
-    })),
+    accounts: result.accounts.map((account) => {
+      const summary = summaries.get(account.id) ?? emptySummary();
+      return {
+      id: account.id,
+      username: account.username,
+      ownerUsername: account.ownerUsername,
+      balance: account.balance,
+      usedQuota: account.usedQuota,
+      isActive: account.isActive,
+      lastCheckinAt: account.lastCheckinAt,
+      lastCheckinStatus: account.lastCheckinStatus,
+      createdAt: account.createdAt,
+      todayCheckinAt: summary.todayCheckinAt,
+      todayCheckinStatus: summary.todayCheckinStatus,
+      todayCheckinMessage: summary.todayCheckinMessage,
+      todayCheckinIncome: summary.todayCheckinIncome,
+      totalCheckinIncome: summary.totalCheckinIncome,
+    };
+    }),
     total: result.total,
   };
 }
@@ -143,7 +161,11 @@ function emptySummary(): AccountCheckinSummary {
     todayCheckinAt: null,
     todayCheckinStatus: null,
     todayCheckinMessage: null,
-    balanceDelta: null,
+    todayCheckinIncome: null,
+    totalCheckinIncome: 0,
+    checkinCalendar: [],
+    checkinCalendarStartMonth: null,
+    checkinCalendarEndMonth: null,
   };
 }
 

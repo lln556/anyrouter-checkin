@@ -1,6 +1,10 @@
 FROM node:22-bookworm-slim AS builder
 
-RUN apt-get update \
+ARG DEBIAN_MIRROR=deb.debian.org
+RUN if [ "$DEBIAN_MIRROR" != "deb.debian.org" ]; then \
+    sed -i "s/deb.debian.org/$DEBIAN_MIRROR/g" /etc/apt/sources.list.d/debian.sources; \
+  fi \
+  && apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -25,10 +29,6 @@ RUN if [ "$DEBIAN_MIRROR" != "deb.debian.org" ]; then \
 
 WORKDIR /app
 
-# Copy standalone output first (provides node_modules/playwright-core but strips .bin symlinks)
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
-
 # Install Playwright CLI (restores .bin/playwright that standalone output stripped)
 # and use it to install system deps + real Chromium browser.
 # Debian chromium-headless-shell has a different JS fingerprint than Playwright's
@@ -41,6 +41,11 @@ RUN mkdir -p /ms-playwright /data \
   && ./node_modules/.bin/playwright install chromium \
   && rm -rf /var/lib/apt/lists/* /root/.npm \
   && chown -R node:node /ms-playwright
+
+# Copy standalone output after the expensive Playwright/Chromium layer so app
+# source changes do not force browser dependencies to reinstall.
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 
 ENV NODE_ENV=production \
   HOSTNAME=0.0.0.0 \

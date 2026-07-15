@@ -19,6 +19,8 @@ export type CheckinServiceResult = {
   success: boolean;
   message: string;
   balance: number | null;
+  usedQuota: number | null;
+  income: number | null;
 };
 
 export type BalanceServiceResult = {
@@ -26,6 +28,7 @@ export type BalanceServiceResult = {
   success: boolean;
   message: string;
   balance: number | null;
+  usedQuota: number | null;
 };
 
 const runningAccounts = new Set<number>();
@@ -57,13 +60,16 @@ export async function checkinAccount(
       success: false,
       message: "该账号正在签到，请稍后重试",
       balance: account.balance,
+      usedQuota: account.usedQuota,
+      income: null,
     };
   }
 
   runningAccounts.add(account.id);
-  const context = existingContext ?? (await createBrowserContext());
+  let context: BrowserContext | null = null;
   let result: CheckinServiceResult;
   try {
+    context = existingContext ?? (await createBrowserContext());
     let credentials: AnyRouterCredentials;
     try {
       credentials = getCredentials(account);
@@ -74,6 +80,8 @@ export async function checkinAccount(
         success: false,
         message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
         balance: account.balance,
+        usedQuota: account.usedQuota,
+        income: null,
       };
       return persistResult(account, result);
     }
@@ -86,14 +94,22 @@ export async function checkinAccount(
         success: false,
         message: SESSION_EXPIRED_HINT,
         balance: account.balance,
+        usedQuota: account.usedQuota,
+        income: null,
       };
       return persistResult(account, result);
     }
 
     let balance = account.balance;
+    let usedQuota = account.usedQuota;
+    let income: number | null = null;
     if (checkin.success) {
       const balanceResult = await getAnyRouterBalance(context, credentials);
-      if (balanceResult.success && balanceResult.data) balance = balanceResult.data.balance;
+      if (balanceResult.success && balanceResult.data) {
+        balance = balanceResult.data.balance;
+        usedQuota = balanceResult.data.usedQuota ?? account.usedQuota;
+        income = computeCheckinIncome(account.balance, account.usedQuota, balance, usedQuota);
+      }
     }
 
     result = {
@@ -102,6 +118,8 @@ export async function checkinAccount(
       success: checkin.success,
       message: checkin.message,
       balance,
+      usedQuota,
+      income,
     };
     return persistResult(account, result);
   } catch (error) {
@@ -111,12 +129,32 @@ export async function checkinAccount(
       success: false,
       message: error instanceof Error ? error.message : "签到发生未知错误",
       balance: account.balance,
+      usedQuota: account.usedQuota,
+      income: null,
     };
     return persistResult(account, result);
   } finally {
     runningAccounts.delete(account.id);
-    if (!existingContext) await context.close().catch(() => undefined);
+    if (!existingContext) await context?.close().catch(() => undefined);
   }
+}
+
+function computeCheckinIncome(
+  previousBalance: number | null,
+  previousUsedQuota: number | null,
+  currentBalance: number | null,
+  currentUsedQuota: number | null,
+) {
+  if (
+    previousBalance === null ||
+    previousUsedQuota === null ||
+    currentBalance === null ||
+    currentUsedQuota === null
+  ) {
+    return null;
+  }
+  const income = currentBalance - previousBalance + (currentUsedQuota - previousUsedQuota);
+  return Number.isFinite(income) ? Number(Math.max(0, income).toFixed(6)) : null;
 }
 
 function persistResult(account: Account, result: CheckinServiceResult) {
@@ -129,11 +167,14 @@ function persistResult(account: Account, result: CheckinServiceResult) {
         success: result.success,
         message: result.message,
         balance: result.balance,
+        usedQuota: result.usedQuota,
+        income: result.income,
       })
       .run();
     tx.update(accounts)
       .set({
         balance: result.balance,
+        usedQuota: result.usedQuota,
         lastCheckinAt: result.success ? timestamp : account.lastCheckinAt,
         lastCheckinStatus: result.success ? "success" : "failed",
         updatedAt: timestamp,
@@ -195,6 +236,7 @@ export async function refreshAccountBalance(
         success: false,
         message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
         balance: account.balance,
+        usedQuota: account.usedQuota,
       };
     }
 
@@ -205,14 +247,22 @@ export async function refreshAccountBalance(
         success: false,
         message: SESSION_EXPIRED_HINT,
         balance: account.balance,
+        usedQuota: account.usedQuota,
       };
     }
 
     if (!result.success || !result.data) {
-      return { accountId: account.id, success: false, message: result.message, balance: account.balance };
+      return {
+        accountId: account.id,
+        success: false,
+        message: result.message,
+        balance: account.balance,
+        usedQuota: account.usedQuota,
+      };
     }
+    const usedQuota = result.data.usedQuota ?? account.usedQuota;
     db.update(accounts)
-      .set({ balance: result.data.balance, updatedAt: now() })
+      .set({ balance: result.data.balance, usedQuota, updatedAt: now() })
       .where(eq(accounts.id, account.id))
       .run();
     return {
@@ -220,6 +270,7 @@ export async function refreshAccountBalance(
       success: true,
       message: result.message,
       balance: result.data.balance,
+      usedQuota,
     };
   } catch (error) {
     return {
@@ -227,6 +278,7 @@ export async function refreshAccountBalance(
       success: false,
       message: error instanceof Error ? error.message : "余额刷新失败",
       balance: account.balance,
+      usedQuota: account.usedQuota,
     };
   } finally {
     if (!existingContext) await context.close().catch(() => undefined);

@@ -14,6 +14,8 @@ const failedResult: CheckinServiceResult = {
   success: false,
   message: "expired",
   balance: null,
+  usedQuota: null,
+  income: null,
 };
 const ownerDelivery = {
   success: false,

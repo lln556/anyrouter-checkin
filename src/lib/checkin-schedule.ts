@@ -128,6 +128,13 @@ function publicSchedule(schedule: CheckinSchedule, source: CheckinScheduleView["
   return { ...schedule, source };
 }
 
+export function getPublicCheckinSchedule(repository = createCheckinScheduleRepository()) {
+  const configured = repository.getSchedule();
+  return configured
+    ? publicSchedule(configured, "database")
+    : publicSchedule(defaultCheckinSchedule(), "default");
+}
+
 function serializeSchedule(schedule: CheckinSchedule) {
   if (schedule.mode === "daily") {
     return JSON.stringify({ mode: schedule.mode, time: schedule.time, timezone: schedule.timezone });
@@ -197,12 +204,7 @@ export function createCheckinScheduleHandlers({
       const admin = await requireAdmin(authenticate, request);
       if (!admin.ok) return admin.response;
 
-      const configured = await repository.getSchedule();
-      return response({
-        setting: configured
-          ? publicSchedule(configured, "database")
-          : publicSchedule(defaultCheckinSchedule(), "default"),
-      });
+      return response({ setting: await getPublicCheckinSchedule(repository) });
     },
 
     async PUT(request: Request) {

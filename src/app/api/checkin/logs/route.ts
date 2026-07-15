@@ -36,6 +36,8 @@ export async function GET(request: NextRequest) {
       success: checkinLogs.success,
       message: checkinLogs.message,
       balance: checkinLogs.balance,
+      usedQuota: checkinLogs.usedQuota,
+      income: checkinLogs.income,
       createdAt: checkinLogs.createdAt,
     })
     .from(checkinLogs)

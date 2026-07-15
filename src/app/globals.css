@@ -27,6 +27,7 @@
 
 html {
   background: hsl(var(--background));
+  scrollbar-gutter: stable;
 }
 
 body {

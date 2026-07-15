@@ -9,14 +9,29 @@ export type AccountCheckinSummary = {
   todayCheckinAt: string | null;
   todayCheckinStatus: "success" | "failed" | null;
   todayCheckinMessage: string | null;
-  balanceDelta: number | null;
+  todayCheckinIncome: number | null;
+  totalCheckinIncome: number;
+  checkinCalendar: CheckinCalendarDay[];
+  checkinCalendarStartMonth: string | null;
+  checkinCalendarEndMonth: string | null;
+};
+
+export type CheckinCalendarDay = {
+  date: string;
+  status: "success" | "failed" | null;
+  income: number | null;
+};
+
+type AccountSummarySource = {
+  id: number;
+  extraData?: string | null;
 };
 
 type LogRow = {
   id: number;
   success: boolean;
   message: string | null;
-  balance: number | null;
+  income: number | null;
   createdAt: string;
 };
 
@@ -37,35 +52,77 @@ function isWithinTodayInShanghai(createdAt: string, start: Date, end: Date) {
   return value >= start && value < end;
 }
 
-function computeBalanceDelta(current: number | null, previous: number | null) {
-  if (current === null || previous === null) return null;
-  return Number((current - previous).toFixed(6));
+function normalizeSources(sources: Array<number | AccountSummarySource>) {
+  const unique = new Map<number, AccountSummarySource>();
+  for (const source of sources) {
+    const normalized = typeof source === "number" ? { id: source } : source;
+    if (!unique.has(normalized.id)) unique.set(normalized.id, normalized);
+  }
+  return Array.from(unique.values());
+}
+
+function shanghaiDayKey(value: Date | string) {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Asia/Shanghai",
+  }).format(typeof value === "string" ? new Date(value) : value);
+}
+
+function roundMoney(value: number) {
+  return Number(value.toFixed(6));
+}
+
+function monthKey(day: string) {
+  return day.slice(0, 7);
 }
 
 export function getAccountCheckinSummaries(
-  accountIds: number[],
+  sources: Array<number | AccountSummarySource>,
   database: Database = db,
   clock: () => Date = () => new Date(),
 ) {
   const summaries = new Map<number, AccountCheckinSummary>();
-  const uniqueIds = Array.from(new Set(accountIds));
-  if (uniqueIds.length === 0) return summaries;
+  const uniqueSources = normalizeSources(sources);
+  if (uniqueSources.length === 0) return summaries;
 
   const { start, end } = shanghaiDayBounds(clock());
-  for (const accountId of uniqueIds) {
+  for (const source of uniqueSources) {
+    const accountId = source.id;
     const logs = database
       .select({
         id: checkinLogs.id,
         success: checkinLogs.success,
         message: checkinLogs.message,
-        balance: checkinLogs.balance,
+        income: checkinLogs.income,
         createdAt: checkinLogs.createdAt,
       })
       .from(checkinLogs)
       .where(eq(checkinLogs.accountId, accountId))
       .orderBy(desc(sql`datetime(${checkinLogs.createdAt})`), desc(checkinLogs.id))
-      .limit(50)
+      .limit(180)
       .all() as LogRow[];
+
+    const totalCheckinIncome = roundMoney(
+      Number(
+        database
+          .select({ value: sql<number>`coalesce(sum(${checkinLogs.income}), 0)` })
+          .from(checkinLogs)
+          .where(sql`${checkinLogs.accountId} = ${accountId} and ${checkinLogs.success} = 1`)
+          .get()?.value ?? 0,
+      ),
+    );
+    const calendarByDay = new Map<string, CheckinCalendarDay>();
+
+    for (const log of logs.slice().reverse()) {
+      const day = shanghaiDayKey(log.createdAt);
+      calendarByDay.set(day, {
+        date: day,
+        status: log.success ? "success" : "failed",
+        income: log.success ? log.income : null,
+      });
+    }
 
     const latestTodayIndex = logs.findIndex((log) => isWithinTodayInShanghai(log.createdAt, start, end));
     if (latestTodayIndex === -1) {
@@ -73,18 +130,35 @@ export function getAccountCheckinSummaries(
         todayCheckinAt: null,
         todayCheckinStatus: null,
         todayCheckinMessage: null,
-        balanceDelta: null,
+        todayCheckinIncome: null,
+        totalCheckinIncome,
+        checkinCalendar: Array.from(calendarByDay.values()),
+        checkinCalendarStartMonth: Array.from(calendarByDay.keys()).at(0)
+          ? monthKey(Array.from(calendarByDay.keys()).at(0)!)
+          : monthKey(shanghaiDayKey(clock())),
+        checkinCalendarEndMonth: monthKey(shanghaiDayKey(clock())),
       });
       continue;
     }
 
     const latest = logs[latestTodayIndex]!;
-    const previous = logs.slice(latestTodayIndex + 1).find((log) => log.balance !== null);
+    const todayIncome = roundMoney(
+      logs
+        .filter((log) => log.success && isWithinTodayInShanghai(log.createdAt, start, end))
+        .reduce((total, log) => total + (log.income ?? 0), 0),
+    );
+
     summaries.set(accountId, {
       todayCheckinAt: latest.createdAt,
       todayCheckinStatus: latest.success ? "success" : "failed",
       todayCheckinMessage: latest.message,
-      balanceDelta: computeBalanceDelta(latest.balance, previous?.balance ?? null),
+      todayCheckinIncome: todayIncome || null,
+      totalCheckinIncome,
+      checkinCalendar: Array.from(calendarByDay.values()),
+      checkinCalendarStartMonth: Array.from(calendarByDay.keys()).at(0)
+        ? monthKey(Array.from(calendarByDay.keys()).at(0)!)
+        : monthKey(shanghaiDayKey(clock())),
+      checkinCalendarEndMonth: monthKey(shanghaiDayKey(clock())),
     });
   }
   return summaries;

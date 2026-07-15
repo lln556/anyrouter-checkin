@@ -15,6 +15,8 @@ const success: CheckinServiceResult = {
   success: true,
   message: "ok",
   balance: 10,
+  usedQuota: 2,
+  income: 5,
 };
 const failure: CheckinServiceResult = { ...success, success: false, message: "expired" };
 const delivery = { success: true, provider: "generic" as const, status: 204, error: null };

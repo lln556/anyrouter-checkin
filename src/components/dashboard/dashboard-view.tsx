@@ -59,6 +59,8 @@ export function DashboardView() {
   const activeAccounts = accounts.filter((account) => account.isActive);
   const todaySuccesses = logs.filter((log) => log.success && isTodayInShanghai(log.createdAt)).length;
   const totalBalance = accounts.reduce((total, account) => total + (account.balance ?? 0), 0);
+  const totalIncome = accounts.reduce((total, account) => total + account.totalCheckinIncome, 0);
+  const totalUsedQuota = accounts.reduce((total, account) => total + (account.usedQuota ?? 0), 0);
   const todayRan = logs.some((log) => isTodayInShanghai(log.createdAt));
 
   return (
@@ -97,7 +99,13 @@ export function DashboardView() {
       ) : error ? (
         <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
       ) : (
-        <StatsCards accounts={activeAccounts.length} successes={todaySuccesses} balance={totalBalance} />
+        <StatsCards
+          accounts={activeAccounts.length}
+          successes={todaySuccesses}
+          balance={totalBalance}
+          income={totalIncome}
+          usedQuota={totalUsedQuota}
+        />
       )}
 
       <section className="mt-8">
@@ -111,9 +119,9 @@ export function DashboardView() {
           ) : (
             <div className="overflow-x-auto scrollbar-thin">
               <table className="w-full min-w-[640px] text-left text-sm">
-                <thead className="border-b bg-muted/60 text-xs text-muted-foreground"><tr><th className="px-4 py-3 font-semibold">时间</th><th className="px-4 py-3 font-semibold">账号</th><th className="px-4 py-3 font-semibold">状态</th><th className="px-4 py-3 font-semibold">余额</th><th className="px-4 py-3 font-semibold">结果</th></tr></thead>
+                <thead className="border-b bg-muted/60 text-xs text-muted-foreground"><tr><th className="px-4 py-3 font-semibold">时间</th><th className="px-4 py-3 font-semibold">账号</th><th className="px-4 py-3 font-semibold">状态</th><th className="px-4 py-3 font-semibold">收入</th><th className="px-4 py-3 font-semibold">余额</th><th className="px-4 py-3 font-semibold">结果</th></tr></thead>
                 <tbody className="divide-y">
-                  {logs.map((log) => <tr key={log.id} className="hover:bg-muted/35"><td className="font-data px-4 py-3 text-xs text-muted-foreground">{formatDateTime(log.createdAt)}</td><td className="px-4 py-3 font-medium">{log.username}</td><td className="px-4 py-3"><StatusBadge success={log.success} /></td><td className="font-data px-4 py-3">{formatMoney(log.balance)}</td><td className="max-w-[300px] truncate px-4 py-3 text-muted-foreground">{log.message ?? "--"}</td></tr>)}
+                  {logs.map((log) => <tr key={log.id} className="hover:bg-muted/35"><td className="font-data px-4 py-3 text-xs text-muted-foreground">{formatDateTime(log.createdAt)}</td><td className="px-4 py-3 font-medium">{log.username}</td><td className="px-4 py-3"><StatusBadge success={log.success} /></td><td className="font-data px-4 py-3 text-emerald-700">{formatMoney(log.income)}</td><td className="font-data px-4 py-3">{formatMoney(log.balance)}</td><td className="max-w-[300px] truncate px-4 py-3 text-muted-foreground">{log.message ?? "--"}</td></tr>)}
                 </tbody>
               </table>
             </div>

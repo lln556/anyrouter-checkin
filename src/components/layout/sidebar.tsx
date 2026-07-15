@@ -3,8 +3,11 @@
 import { Bell, History, LayoutDashboard, Router, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { apiFetch } from "@/lib/client-api";
+import type { CheckinScheduleView } from "@/lib/client-types";
 import { cn } from "@/lib/utils";
 
 export const baseNavigation = [
@@ -18,8 +21,17 @@ const adminNavigation = [{ href: "/admin/accounts", label: "平台账号", icon:
 
 export const navigation = baseNavigation;
 
+type ScheduleResponse = { setting: CheckinScheduleView };
+const SCHEDULE_UPDATED_EVENT = "checkin-schedule-updated";
+
 export function getNavigationItems(role?: string) {
   return role === "admin" ? [...baseNavigation, ...adminNavigation] : baseNavigation;
+}
+
+function scheduleLabel(schedule: CheckinScheduleView | null) {
+  if (!schedule) return "每日 00:05 自动签到";
+  if (schedule.mode === "daily") return `每日 ${schedule.time} 自动签到`;
+  return `每 ${schedule.intervalHours} 小时自动签到`;
 }
 
 export function Sidebar() {
@@ -27,6 +39,25 @@ export function Sidebar() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const items = isAdmin ? getNavigationItems(user.role) : baseNavigation;
+  const [schedule, setSchedule] = useState<CheckinScheduleView | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const loadSchedule = () => {
+      apiFetch<ScheduleResponse>("/api/checkin/schedule")
+        .then((data) => {
+          if (!cancelled) setSchedule(data.setting);
+        })
+        .catch(() => undefined);
+    };
+    loadSchedule();
+    window.addEventListener(SCHEDULE_UPDATED_EVENT, loadSchedule);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(SCHEDULE_UPDATED_EVENT, loadSchedule);
+    };
+  }, [user]);
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-white/10 bg-[#13201c] text-white md:block">
@@ -61,7 +92,7 @@ export function Sidebar() {
       <div className="absolute inset-x-5 bottom-5 border-t border-white/10 pt-4">
         <div className="flex items-center gap-2 text-xs text-white/50">
           <span className="h-2 w-2 rounded-full bg-[#36d4a2]" />
-          每日 00:05 自动签到
+          {scheduleLabel(schedule)}
         </div>
       </div>
     </aside>

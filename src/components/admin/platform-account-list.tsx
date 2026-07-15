@@ -46,24 +46,10 @@ function TodayCheckin({ account }: { account: PlatformAccountView }) {
   );
 }
 
-function BalanceDelta({ value }: { value: number | null }) {
+function IncomeBadge({ value }: { value: number | null }) {
   const label = formatSignedMoney(value);
   if (!label) return null;
-  const positive = value !== null && value > 0;
-  const negative = value !== null && value < 0;
-  return (
-    <Badge
-      className={
-        positive
-          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-          : negative
-            ? "border-red-200 bg-red-50 text-red-700"
-            : "border-neutral-200 bg-neutral-50 text-neutral-600"
-      }
-    >
-      {label}
-    </Badge>
-  );
+  return <Badge className="border-emerald-200 bg-emerald-50 text-emerald-700">{label}</Badge>;
 }
 
 function AccountMobileItem({ account }: { account: PlatformAccountView }) {
@@ -78,15 +64,17 @@ function AccountMobileItem({ account }: { account: PlatformAccountView }) {
       </div>
       <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div>
-          <p className="text-xs text-muted-foreground">余额</p>
+          <p className="text-xs text-muted-foreground">余额 / 今日收入</p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <p className="font-data font-semibold">{formatMoney(account.balance)}</p>
-            <BalanceDelta value={account.balanceDelta} />
+            <IncomeBadge value={account.todayCheckinIncome} />
           </div>
         </div>
         <div>
-          <p className="text-xs text-muted-foreground">创建时间</p>
-          <p className="font-data mt-1 text-xs text-muted-foreground">{formatDateTime(account.createdAt)}</p>
+          <p className="text-xs text-muted-foreground">累计收入 / 消耗</p>
+          <p className="font-data mt-1 text-xs text-muted-foreground">
+            {formatMoney(account.totalCheckinIncome)} / {formatMoney(account.usedQuota)}
+          </p>
         </div>
         <div className="col-span-2">
           <p className="text-xs text-muted-foreground">今日签到</p>
@@ -206,6 +194,8 @@ export function PlatformAccountList() {
                       <th scope="col" className="px-4 py-3 font-semibold">归属用户</th>
                       <th scope="col" className="px-4 py-3 font-semibold">账号</th>
                       <th scope="col" className="px-4 py-3 text-right font-semibold">余额</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">签到收入</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">累计消耗</th>
                       <th scope="col" className="px-4 py-3 font-semibold">自动签到</th>
                       <th scope="col" className="px-4 py-3 font-semibold">今日签到</th>
                       <th scope="col" className="px-4 py-3 font-semibold">最后签到</th>
@@ -220,10 +210,13 @@ export function PlatformAccountList() {
                           {account.username}
                         </td>
                         <td className="font-data whitespace-nowrap px-4 py-3 text-right">
-                          <div className="flex justify-end gap-2">
-                            <span>{formatMoney(account.balance)}</span>
-                            <BalanceDelta value={account.balanceDelta} />
-                          </div>
+                          {formatMoney(account.balance)}
+                        </td>
+                        <td className="font-data whitespace-nowrap px-4 py-3 text-right text-emerald-700">
+                          {formatMoney(account.totalCheckinIncome)}
+                        </td>
+                        <td className="font-data whitespace-nowrap px-4 py-3 text-right">
+                          {formatMoney(account.usedQuota)}
                         </td>
                         <td className="px-4 py-3">
                           <AutomaticBadge active={account.isActive} />

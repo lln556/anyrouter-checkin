@@ -19,7 +19,13 @@ export type AnyRouterResult<T = undefined> = {
 export type AnyRouterProfile = {
   username: string;
   balance: number | null;
+  usedQuota: number | null;
   apiUser: string | null;
+};
+
+export type AnyRouterAccountStats = {
+  balance: number | null;
+  usedQuota: number | null;
 };
 
 export type AnyRouterCredentials = {
@@ -36,6 +42,15 @@ function looksLikeHtml(text: string) {
   return /^<!DOCTYPE\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
 }
 
+function htmlToText(text: string) {
+  return text
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function readMessage(body: unknown, fallback: string) {
   const record = asRecord(body);
   const message = record?.message ?? record?.msg ?? record?.error;
@@ -43,6 +58,13 @@ function readMessage(body: unknown, fallback: string) {
   // 如果 fallback 是 HTML 页面（比如 CDN/WAF 返回的 403 页面），
   // 就不要把原始 HTML 暴露给用户
   if (looksLikeHtml(fallback)) {
+    const text = htmlToText(fallback).toLowerCase();
+    if (text.includes("http_ratelimit")) {
+      return "AnyRouter 防护/限流拦截（http_ratelimit），请稍后再试或更换代理 IP";
+    }
+    if (text.includes("you have been blocked") || text.includes("forbidden")) {
+      return "AnyRouter 防护返回 403 Forbidden，可能是请求过于频繁、代理 IP 被限制或风控拦截";
+    }
     return "AnyRouter 返回了非 JSON 响应（可能是 session 过期或被防火墙拦截）";
   }
   return fallback;
@@ -166,7 +188,7 @@ export function extractSessionFromLogin(body: unknown) {
 }
 
 export function isAuthenticationFailure(status: number, body: unknown) {
-  if (status === 401 || status === 403) return true;
+  if (status === 401) return true;
   const message = readMessage(body, "").toLowerCase();
   return [
     "未登录",
@@ -187,11 +209,20 @@ export function isCheckinSuccessful(body: unknown) {
 }
 
 export function parseBalancePayload(body: unknown) {
+  return parseAccountStatsPayload(body).balance;
+}
+
+export function parseAccountStatsPayload(body: unknown): AnyRouterAccountStats {
   const record = asRecord(body);
   const data = asRecord(record?.data);
   const quota = data?.quota ?? record?.quota;
+  const usedQuota = data?.used_quota ?? data?.usedQuota ?? record?.used_quota ?? record?.usedQuota;
   const numericQuota = typeof quota === "number" ? quota : Number(quota);
-  return Number.isFinite(numericQuota) ? numericQuota / 500_000 : null;
+  const numericUsedQuota = typeof usedQuota === "number" ? usedQuota : Number(usedQuota);
+  return {
+    balance: Number.isFinite(numericQuota) ? numericQuota / 500_000 : null,
+    usedQuota: Number.isFinite(numericUsedQuota) ? numericUsedQuota / 500_000 : null,
+  };
 }
 
 export function parseProfilePayload(body: unknown): AnyRouterProfile | null {
@@ -223,7 +254,7 @@ export function parseProfilePayload(body: unknown): AnyRouterProfile | null {
 
   return {
     username: username.trim(),
-    balance: parseBalancePayload(body),
+    ...parseAccountStatsPayload(body),
     apiUser,
   };
 }
@@ -246,10 +277,13 @@ async function browserFetch(
 ): Promise<BrowserApiResponse> {
   return page.evaluate(
     async ({ apiPath, method, requestBody, apiUser }) => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 30_000);
       try {
         const response = await fetch(apiPath, {
           method,
           credentials: "include",
+          signal: controller.signal,
           headers: {
             Accept: "application/json",
             "Content-Type": "application/json",
@@ -273,6 +307,8 @@ async function browserFetch(
           body: null,
           text: error instanceof Error ? error.message : "Browser request failed",
         };
+      } finally {
+        window.clearTimeout(timeout);
       }
     },
     {
@@ -415,15 +451,15 @@ export async function checkinAnyRouter(
 export async function getAnyRouterBalance(
   context: BrowserContext,
   credentials: AnyRouterCredentials,
-): Promise<AnyRouterResult<{ balance: number }>> {
+): Promise<AnyRouterResult<AnyRouterAccountStats>> {
   return withCredentialsPage(context, credentials, async (page, apiUser) => {
     const response = await browserFetch(page, "/api/user/self", { method: "GET", apiUser });
-    const balance = parseBalancePayload(response.body);
+    const stats = parseAccountStatsPayload(response.body);
     const message = readMessage(response.body, response.text || `Balance returned HTTP ${response.status}`);
-    if (!response.ok || balance === null) {
+    if (!response.ok || stats.balance === null) {
       return { success: false, status: response.status, message };
     }
-    return { success: true, status: response.status, message, data: { balance } };
+    return { success: true, status: response.status, message, data: stats };
   });
 }
 

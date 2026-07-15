@@ -46,6 +46,7 @@ function rebuildAccountsTable(selectSql: string) {
       api_user TEXT NOT NULL,
       session_refreshed_at TEXT,
       balance REAL,
+      used_quota REAL,
       last_checkin_at TEXT,
       last_checkin_status TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
@@ -55,7 +56,7 @@ function rebuildAccountsTable(selectSql: string) {
     );
     INSERT INTO accounts_new (
       id, user_id, anyrouter_username, session_cookie, api_user, session_refreshed_at,
-      balance, last_checkin_at, last_checkin_status, is_active, extra_data, created_at, updated_at
+      balance, used_quota, last_checkin_at, last_checkin_status, is_active, extra_data, created_at, updated_at
     )
     ${selectSql};
     DROP TABLE accounts;
@@ -75,14 +76,16 @@ function migrateAccountsTable() {
   const names = new Set(columns.map((column) => column.name));
   const hasPassword = names.has("anyrouter_password");
   const hasApiUser = names.has("api_user");
+  const hasUsedQuota = names.has("used_quota");
   const sessionColumn = columns.find((column) => column.name === "session_cookie");
   const sessionIsOptional = Boolean(sessionColumn && sessionColumn.notnull === 0);
 
-  if (!hasPassword && !sessionIsOptional && hasApiUser) return;
+  if (!hasPassword && !sessionIsOptional && hasApiUser && hasUsedQuota) return;
 
   const apiUserExpr = hasApiUser
     ? "COALESCE(NULLIF(api_user, ''), '0')"
     : "'0'";
+  const usedQuotaExpr = hasUsedQuota ? "used_quota" : "NULL";
 
   rebuildAccountsTable(`
     SELECT
@@ -93,6 +96,7 @@ function migrateAccountsTable() {
       ${apiUserExpr},
       session_refreshed_at,
       balance,
+      ${usedQuotaExpr},
       last_checkin_at,
       last_checkin_status,
       is_active,
@@ -131,6 +135,7 @@ export function initializeDatabase() {
       api_user TEXT NOT NULL,
       session_refreshed_at TEXT,
       balance REAL,
+      used_quota REAL,
       last_checkin_at TEXT,
       last_checkin_status TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
@@ -146,6 +151,8 @@ export function initializeDatabase() {
       success INTEGER NOT NULL,
       message TEXT,
       balance REAL,
+      used_quota REAL,
+      income REAL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -175,6 +182,9 @@ export function initializeDatabase() {
   `);
 
   ensureColumn("users", "approval_status", "TEXT NOT NULL DEFAULT 'approved'");
+  ensureColumn("accounts", "used_quota", "REAL");
+  ensureColumn("checkin_logs", "used_quota", "REAL");
+  ensureColumn("checkin_logs", "income", "REAL");
   migrateAccountsTable();
 }
 

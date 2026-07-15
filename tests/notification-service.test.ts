@@ -19,9 +19,9 @@ const delivered: WebhookDeliveryResult = {
 };
 
 const results: CheckinServiceResult[] = [
-  { accountId: 10, username: "alpha", success: true, message: "ok", balance: 12.5 },
-  { accountId: 20, username: "beta", success: false, message: "expired", balance: null },
-  { accountId: 30, username: "gamma", success: true, message: "ok", balance: 8 },
+  { accountId: 10, username: "alpha", success: true, message: "ok", balance: 12.5, usedQuota: 2, income: 5 },
+  { accountId: 20, username: "beta", success: false, message: "expired", balance: null, usedQuota: null, income: null },
+  { accountId: 30, username: "gamma", success: true, message: "ok", balance: 8, usedQuota: 3, income: 5 },
 ];
 
 function fixture(overrides: Partial<NotificationServiceDependencies> = {}) {

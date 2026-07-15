@@ -19,12 +19,17 @@ export type AccountView = {
   username: string;
   apiUser: string;
   balance: number | null;
+  usedQuota: number | null;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
   todayCheckinAt: string | null;
   todayCheckinStatus: "success" | "failed" | null;
   todayCheckinMessage: string | null;
-  balanceDelta: number | null;
+  todayCheckinIncome: number | null;
+  totalCheckinIncome: number;
+  checkinCalendar: CheckinCalendarDayView[];
+  checkinCalendarStartMonth: string | null;
+  checkinCalendarEndMonth: string | null;
   isActive: boolean;
   sessionRefreshedAt: string | null;
   extraData: unknown;
@@ -32,18 +37,26 @@ export type AccountView = {
   updatedAt: string;
 };
 
+export type CheckinCalendarDayView = {
+  date: string;
+  status: "success" | "failed" | null;
+  income: number | null;
+};
+
 export type PlatformAccountView = {
   id: number;
   username: string;
   ownerUsername: string;
   balance: number | null;
+  usedQuota: number | null;
   isActive: boolean;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
   todayCheckinAt: string | null;
   todayCheckinStatus: "success" | "failed" | null;
   todayCheckinMessage: string | null;
-  balanceDelta: number | null;
+  todayCheckinIncome: number | null;
+  totalCheckinIncome: number;
   createdAt: string;
 };
 
@@ -76,6 +89,8 @@ export type CheckinLogView = {
   success: boolean;
   message: string | null;
   balance: number | null;
+  usedQuota: number | null;
+  income: number | null;
   createdAt: string;
 };
 
@@ -85,6 +100,8 @@ export type CheckinResultView = {
   success: boolean;
   message: string;
   balance: number | null;
+  usedQuota: number | null;
+  income: number | null;
 };
 
 export type NotificationSettingView = {

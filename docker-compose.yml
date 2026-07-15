@@ -1,6 +1,9 @@
 services:
   anyrouter-web:
-    build: .
+    build:
+      context: .
+      args:
+        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-deb.debian.org}
     ports:
       - "3000:3000"
     volumes:

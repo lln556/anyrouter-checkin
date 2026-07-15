@@ -12,6 +12,7 @@ import { formatDateTime } from "@/lib/format";
 type ProxyResponse = { setting: ProxySettingView };
 type ScheduleResponse = { setting: CheckinScheduleView };
 type PendingUsersResponse = { users: PendingUserView[] };
+const SCHEDULE_UPDATED_EVENT = "checkin-schedule-updated";
 
 function sourceLabel(source: ProxySettingView["source"]) {
   if (source === "database") return "后台设置";
@@ -93,6 +94,7 @@ export function AdminControlPanel() {
       setScheduleMode(data.setting.mode);
       if (data.setting.mode === "daily") setDailyTime(data.setting.time);
       if (data.setting.mode === "interval") setIntervalHours(data.setting.intervalHours);
+      window.dispatchEvent(new Event(SCHEDULE_UPDATED_EVENT));
       setMessage("签到定时任务已保存，并已重新加载运行时计划。");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "定时任务保存失败");

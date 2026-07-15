@@ -32,6 +32,7 @@ export const accounts = sqliteTable(
     apiUser: text("api_user").notNull(),
     sessionRefreshedAt: text("session_refreshed_at"),
     balance: real("balance"),
+    usedQuota: real("used_quota"),
     lastCheckinAt: text("last_checkin_at"),
     lastCheckinStatus: text("last_checkin_status"),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
@@ -61,6 +62,8 @@ export const checkinLogs = sqliteTable(
     success: integer("success", { mode: "boolean" }).notNull(),
     message: text("message"),
     balance: real("balance"),
+    usedQuota: real("used_quota"),
+    income: real("income"),
     createdAt: text("created_at").notNull().default(sql`(datetime('now', 'localtime'))`),
   },
   (table) => ({
