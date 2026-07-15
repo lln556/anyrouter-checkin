@@ -1,6 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 
 import { db } from "./db";
+import { formatLocalTime } from "./utils";
 import { accounts, users } from "./db/schema";
 import { createNotificationSettingsRepository } from "./notification-settings";
 import {
@@ -202,7 +203,7 @@ export function createNotificationService(
     results: CheckinServiceResult[],
   ): Promise<NotificationDispatchSummary> => {
     try {
-      const occurredAt = dependencies.clock().toISOString();
+      const occurredAt = formatLocalTime(dependencies.clock());
       const [ownerName, administrators] = await Promise.all([
         getOwnerName(ownerId),
         getAdministrators(),
@@ -234,7 +235,7 @@ export function createNotificationService(
   ): Promise<NotificationDispatchSummary[]> => {
     if (results.length === 0) return [];
     try {
-      const occurredAt = dependencies.clock().toISOString();
+      const occurredAt = formatLocalTime(dependencies.clock());
       let mappings: AccountOwner[] = [];
       try {
         mappings = await dependencies.getAccountOwners(results.map((result) => result.accountId));

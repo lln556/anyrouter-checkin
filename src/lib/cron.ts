@@ -1,6 +1,7 @@
 import cron, { type ScheduledTask } from "node-cron";
 
 import type { CheckinServiceResult } from "./checkin-service";
+import { formatLocalTime } from "./utils";
 
 const globalForCron = globalThis as unknown as {
   anyrouterCronTask?: ScheduledTask;
@@ -31,7 +32,7 @@ export function createScheduledCheckinRunner(dependencies: ScheduledCheckinRunne
     const startedAt = dependencies.clock().getTime();
     try {
       dependencies.logger.log(
-        `[cron] Starting scheduled check-in at ${dependencies.clock().toISOString()}`,
+        `[cron] Starting scheduled check-in at ${formatLocalTime(dependencies.clock())}`,
       );
       const results = await dependencies.checkinAll();
       try {

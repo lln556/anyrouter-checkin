@@ -1,6 +1,7 @@
 import { truncates } from "bcryptjs";
 
 import { hashPassword } from "./auth";
+import { now } from "./utils";
 
 export type AdminConfig = {
   username: string;
@@ -67,7 +68,7 @@ async function applyAdminConfig(
     password,
     role: "admin",
     approvalStatus: "approved",
-    updatedAt: new Date().toISOString(),
+    updatedAt: now(),
   });
 }
 
