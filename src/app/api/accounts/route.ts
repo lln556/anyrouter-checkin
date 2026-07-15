@@ -7,6 +7,7 @@ import { toAccountView } from "@/lib/account-view";
 import { apiError, validationError } from "@/lib/api";
 import { getAnyRouterProfile, normalizeApiUser, normalizeSession } from "@/lib/anyrouter";
 import { getAuthenticatedUser } from "@/lib/auth";
+import { getAccountCheckinSummaries } from "@/lib/checkin-summary";
 import { db } from "@/lib/db";
 import { accounts } from "@/lib/db/schema";
 import { encrypt } from "@/lib/encryption";
@@ -31,7 +32,10 @@ export async function GET(request: NextRequest) {
     .where(eq(accounts.userId, user.userId))
     .orderBy(desc(accounts.createdAt))
     .all();
-  return NextResponse.json({ accounts: rows.map(toAccountView) });
+  const summaries = getAccountCheckinSummaries(rows.map((account) => account.id));
+  return NextResponse.json({
+    accounts: rows.map((account) => toAccountView(account, summaries.get(account.id))),
+  });
 }
 
 export async function POST(request: NextRequest) {

@@ -21,6 +21,10 @@ export type AccountView = {
   balance: number | null;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
+  todayCheckinAt: string | null;
+  todayCheckinStatus: "success" | "failed" | null;
+  todayCheckinMessage: string | null;
+  balanceDelta: number | null;
   isActive: boolean;
   sessionRefreshedAt: string | null;
   extraData: unknown;
@@ -36,8 +40,28 @@ export type PlatformAccountView = {
   isActive: boolean;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
+  todayCheckinAt: string | null;
+  todayCheckinStatus: "success" | "failed" | null;
+  todayCheckinMessage: string | null;
+  balanceDelta: number | null;
   createdAt: string;
 };
+
+export type CheckinScheduleView =
+  | {
+      mode: "daily";
+      time: string;
+      timezone: string;
+      cronExpression: string;
+      source: "database" | "default";
+    }
+  | {
+      mode: "interval";
+      intervalHours: number;
+      timezone: string;
+      cronExpression: string;
+      source: "database" | "default";
+    };
 
 export type PaginationView = {
   page: number;

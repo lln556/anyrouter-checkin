@@ -5,6 +5,7 @@ import { formatLocalTime } from "./utils";
 
 const globalForCron = globalThis as unknown as {
   anyrouterCronTask?: ScheduledTask;
+  anyrouterCronSignature?: string;
   anyrouterCronRunning?: boolean;
 };
 
@@ -77,13 +78,21 @@ export function runScheduledCheckin() {
   return productionRunner();
 }
 
-export function registerCron() {
-  if (globalForCron.anyrouterCronTask) return globalForCron.anyrouterCronTask;
+export function registerCron({ force = false }: { force?: boolean } = {}) {
+  const { cronExpression: expression, timezone } = getEffectiveCronSchedule();
+  const signature = `${expression}|${timezone}`;
+  if (!force && globalForCron.anyrouterCronTask && globalForCron.anyrouterCronSignature === signature) {
+    return globalForCron.anyrouterCronTask;
+  }
 
-  const expression = process.env.CRON_SCHEDULE ?? "5 0 * * *";
-  const timezone = process.env.CRON_TIMEZONE ?? "Asia/Shanghai";
   if (!cron.validate(expression)) {
-    throw new Error(`CRON_SCHEDULE is invalid: ${expression}`);
+    throw new Error(`Check-in schedule is invalid: ${expression}`);
+  }
+
+  if (globalForCron.anyrouterCronTask) {
+    void globalForCron.anyrouterCronTask.destroy();
+    globalForCron.anyrouterCronTask = undefined;
+    globalForCron.anyrouterCronSignature = undefined;
   }
 
   globalForCron.anyrouterCronTask = cron.schedule(
@@ -93,6 +102,11 @@ export function registerCron() {
     },
     { timezone },
   );
+  globalForCron.anyrouterCronSignature = signature;
   console.log(`[cron] Registered check-in schedule "${expression}" in ${timezone}`);
   return globalForCron.anyrouterCronTask;
+}
+
+export function reloadCron() {
+  return registerCron({ force: true });
 }

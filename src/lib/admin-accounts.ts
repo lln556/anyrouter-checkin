@@ -1,6 +1,7 @@
 import { count, desc, eq } from "drizzle-orm";
 
 import type { AuthUser } from "./auth";
+import { getAccountCheckinSummaries, type AccountCheckinSummary } from "./checkin-summary";
 import { accounts, users } from "./db/schema";
 
 export type PlatformAccountView = {
@@ -11,6 +12,10 @@ export type PlatformAccountView = {
   isActive: boolean;
   lastCheckinAt: string | null;
   lastCheckinStatus: string | null;
+  todayCheckinAt: string | null;
+  todayCheckinStatus: "success" | "failed" | null;
+  todayCheckinMessage: string | null;
+  balanceDelta: number | null;
   createdAt: string;
 };
 
@@ -90,9 +95,10 @@ export function createAdminAccountsHandler({
 export async function listPlatformAccounts(
   { page, pageSize }: Pagination,
   database?: Database,
+  clock: () => Date = () => new Date(),
 ): Promise<PlatformAccountsResult> {
   const targetDatabase = database ?? (await import("./db")).db;
-  return targetDatabase.transaction((tx) => {
+  const result = targetDatabase.transaction((tx) => {
     const selectedAccounts = tx
       .select({
         id: accounts.id,
@@ -117,6 +123,28 @@ export async function listPlatformAccounts(
       .get()?.value ?? 0;
     return { accounts: selectedAccounts, total };
   });
+  const summaries = getAccountCheckinSummaries(
+    result.accounts.map((account) => account.id),
+    targetDatabase,
+    clock,
+  );
+  return {
+    accounts: result.accounts.map((account) => ({
+      ...account,
+      ...emptySummary(),
+      ...summaries.get(account.id),
+    })),
+    total: result.total,
+  };
+}
+
+function emptySummary(): AccountCheckinSummary {
+  return {
+    todayCheckinAt: null,
+    todayCheckinStatus: null,
+    todayCheckinMessage: null,
+    balanceDelta: null,
+  };
 }
 
 export const adminAccountsGET = createAdminAccountsHandler({

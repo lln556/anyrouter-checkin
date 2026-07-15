@@ -50,7 +50,10 @@ openssl rand -base64 24
 `host.docker.internal:7897` 访问宿主机代理；如代理位于其他地址，修改 `PROXY_URL`。
 容器只安装 Chromium headless shell，不包含桌面浏览器或操作系统内核。
 
-内置调度器默认按 `Asia/Shanghai` 时区每天 `00:05` 执行。也可使用
+内置调度器默认按 `Asia/Shanghai` 时区每天 `00:05` 执行。管理员可在「平台账号」页把
+签到任务改为每天固定时间，或按自然时间间隔执行（例如每 6 小时会在 00:00、06:00、
+12:00、18:00 执行）。后台保存的调度设置会覆盖 `.env` 中的默认 `CRON_SCHEDULE`。
+也可使用
 `POST /api/cron/checkin` 并传入 `Authorization: Bearer <CRON_API_KEY>` 手动触发全局任务。
 
 运维脚本：

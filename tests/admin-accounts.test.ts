@@ -20,6 +20,10 @@ const account: PlatformAccountView = {
   isActive: true,
   lastCheckinAt: "2026-07-14T08:00:00.000Z",
   lastCheckinStatus: "success",
+  todayCheckinAt: "2026-07-14T08:00:00.000Z",
+  todayCheckinStatus: "success",
+  todayCheckinMessage: "ok",
+  balanceDelta: 2.5,
   createdAt: "2026-07-01T00:00:00.000Z",
 };
 
@@ -172,6 +176,15 @@ test("repository joins owners, orders deterministically, paginates, and projects
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE checkin_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      success INTEGER NOT NULL,
+      message TEXT,
+      balance REAL,
+      created_at TEXT NOT NULL
+    );
   `);
   sqlite.exec(`
     INSERT INTO users (id, username, password, role, created_at, updated_at) VALUES
@@ -186,26 +199,42 @@ test("repository joins owners, orders deterministically, paginates, and projects
       (2, 1, 'new-lower-id', 'session-two', 'api-two', NULL, 2.5, '2026-07-13', 'failed', 0, 'private-two', '2026-07-01', '2026-07-14'),
       (3, 2, 'new-higher-id', 'session-three', 'api-three', NULL, 3.5, '2026-07-14', 'success', 1, 'private-three', '2026-07-01', '2026-07-14'),
       (4, 999, 'orphan', 'session-orphan', 'api-orphan', NULL, 4.5, NULL, NULL, 1, 'private-orphan', '2026-07-02', '2026-07-14');
+    INSERT INTO checkin_logs (id, account_id, user_id, success, message, balance, created_at) VALUES
+      (1, 3, 2, 1, 'yesterday', 1.25, '2026-07-13T22:00:00.000Z'),
+      (2, 3, 2, 0, 'expired', 2.25, '2026-07-14T16:10:00.000Z'),
+      (3, 3, 2, 1, 'ok', 3.50, '2026-07-14T18:10:00.000Z'),
+      (4, 2, 1, 0, 'old failure', 2.50, '2026-07-13T08:00:00.000Z');
   `);
   const database = drizzle(sqlite, { schema });
 
   try {
-    const firstPage = await listPlatformAccounts({ page: 1, pageSize: 2 }, database);
-    const secondPage = await listPlatformAccounts({ page: 2, pageSize: 2 }, database);
+    const clock = () => new Date("2026-07-15T02:30:00.000Z");
+    const firstPage = await listPlatformAccounts({ page: 1, pageSize: 2 }, database, clock);
+    const secondPage = await listPlatformAccounts({ page: 2, pageSize: 2 }, database, clock);
 
     assert.equal(firstPage.total, 3);
     assert.equal(secondPage.total, 3);
     assert.deepEqual(firstPage.accounts.map((row) => row.id), [3, 2]);
     assert.deepEqual(secondPage.accounts.map((row) => row.id), [1]);
     assert.equal(firstPage.accounts[0]?.ownerUsername, "owner-b");
+    assert.equal(firstPage.accounts[0]?.todayCheckinStatus, "success");
+    assert.equal(firstPage.accounts[0]?.todayCheckinAt, "2026-07-14T18:10:00.000Z");
+    assert.equal(firstPage.accounts[0]?.todayCheckinMessage, "ok");
+    assert.equal(firstPage.accounts[0]?.balanceDelta, 1.25);
+    assert.equal(firstPage.accounts[1]?.todayCheckinStatus, null);
+    assert.equal(firstPage.accounts[1]?.balanceDelta, null);
     assert.deepEqual(Object.keys(firstPage.accounts[0] ?? {}).sort(), [
       "balance",
+      "balanceDelta",
       "createdAt",
       "id",
       "isActive",
       "lastCheckinAt",
       "lastCheckinStatus",
       "ownerUsername",
+      "todayCheckinAt",
+      "todayCheckinMessage",
+      "todayCheckinStatus",
       "username",
     ]);
     assert.doesNotMatch(JSON.stringify(firstPage), /session-|api-|private-|owner-secret|secret-refresh/);
