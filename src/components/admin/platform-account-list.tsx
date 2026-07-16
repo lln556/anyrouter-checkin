@@ -13,6 +13,7 @@ import { apiFetch } from "@/lib/client-api";
 import type { PaginationView, PlatformAccountView } from "@/lib/client-types";
 import { formatDateTime, formatMoney, formatSignedMoney } from "@/lib/format";
 import { AdminControlPanel } from "./admin-control-panel";
+import { CheckinAttemptList } from "./checkin-attempt-list";
 
 const PAGE_SIZE = 20;
 
@@ -273,6 +274,7 @@ export function PlatformAccountList() {
             </div>
           </div>
         </section>
+        <CheckinAttemptList accounts={accounts} />
         </>
       )}
     </>

@@ -176,7 +176,7 @@ export function NotificationSettingsForm() {
           <div className="flex items-center justify-between gap-4 rounded-sm border px-4 py-3">
             <div>
               <p className="text-sm font-semibold">启用通知</p>
-              <p className="mt-1 text-xs text-muted-foreground">关闭后保留地址，但自动签到不会发送通知。</p>
+              <p className="mt-1 text-xs text-muted-foreground">关闭后保留地址，但手动与定时签到均不发送回调。</p>
             </div>
             <Switch
               checked={enabled}

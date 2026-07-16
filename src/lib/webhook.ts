@@ -3,20 +3,30 @@ import { request as httpRequest, type RequestOptions as HttpRequestOptions } fro
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 
+import { fetch as undiciFetch, ProxyAgent } from "undici";
+
 export type WebhookProvider = "wecom" | "serverchan" | "generic";
 
 export interface CheckinNotification {
+  schemaVersion: 1;
   event: "single" | "user_batch" | "scheduled" | "test";
+  eventLabel: string;
+  triggeredBy: "user" | "system" | "test";
   occurredAt: string;
+  timezone: "Asia/Shanghai";
   total: number;
   succeeded: number;
   failed: number;
   results: Array<{
+    accountId: number | null;
     username: string;
     ownerUsername?: string;
     success: boolean;
+    status: "success" | "failed";
     message: string;
     balance: string | number | null;
+    usedQuota: string | number | null;
+    income: string | number | null;
   }>;
   omitted?: number;
 }
@@ -54,6 +64,7 @@ export interface WebhookDeliveryDependencies {
   lookup?: Lookup;
   fetcher?: Fetcher;
   transport?: WebhookTransport;
+  proxyUrl?: string | null;
   timeoutMs?: number;
 }
 
@@ -135,8 +146,7 @@ export function maskWebhookUrl(url: string): string {
 }
 
 function notificationTitle(notification: CheckinNotification): string {
-  const prefix = notification.event === "test" ? "回调测试" : "签到通知";
-  return `${prefix}：共 ${notification.total}，成功 ${notification.succeeded}，失败 ${notification.failed}`.slice(
+  return `${notification.eventLabel}：成功 ${notification.succeeded}，失败 ${notification.failed}`.slice(
     0,
     64,
   );
@@ -163,19 +173,27 @@ function truncateUtf8(value: string, maxBytes: number): string {
 function sanitizeNotification(notification: CheckinNotification): CheckinNotification {
   const sourceResults = Array.isArray(notification.results) ? notification.results : [];
   const results = sourceResults.slice(0, MAX_RESULTS).map((result) => ({
+    accountId: Number.isInteger(result.accountId) ? result.accountId : null,
     username: truncateUtf8(String(result.username), MAX_USERNAME_BYTES),
     ...(result.ownerUsername === undefined
       ? {}
       : { ownerUsername: truncateUtf8(String(result.ownerUsername), MAX_OWNER_BYTES) }),
     success: result.success,
+    status: result.success ? "success" as const : "failed" as const,
     message: truncateUtf8(String(result.message), MAX_MESSAGE_BYTES),
     balance: result.balance,
+    usedQuota: result.usedQuota,
+    income: result.income,
   }));
   const omitted = Math.max(0, notification.omitted ?? 0) + sourceResults.length - results.length;
 
   return {
+    schemaVersion: 1,
     event: notification.event,
+    eventLabel: truncateUtf8(String(notification.eventLabel), 128),
+    triggeredBy: notification.triggeredBy,
     occurredAt: truncateUtf8(String(notification.occurredAt), MAX_OCCURRED_AT_BYTES),
+    timezone: "Asia/Shanghai",
     total: notification.total,
     succeeded: notification.succeeded,
     failed: notification.failed,
@@ -187,8 +205,12 @@ function sanitizeNotification(notification: CheckinNotification): CheckinNotific
 function resultLine(result: CheckinNotification["results"][number]): string {
   const status = result.success ? "成功" : "失败";
   const owner = result.ownerUsername ? `（归属用户：${result.ownerUsername}）` : "";
-  const balance = result.balance === null ? "-" : String(result.balance);
-  return `- ${status} ${result.username}${owner}：${result.message}；余额：${balance}`;
+  const value = (amount: string | number | null) => amount === null ? "--" : String(amount);
+  return [
+    `- **[${status}] ${result.username}**${owner}`,
+    `  - 结果：${result.message}`,
+    `  - 余额：${value(result.balance)}；累计消耗：${value(result.usedQuota)}；签到收入：${value(result.income)}`,
+  ].join("\n");
 }
 
 function renderMarkdown(
@@ -198,8 +220,9 @@ function renderMarkdown(
 ): string {
   const lines = [
     `## ${notificationTitle(notification)}`,
-    `时间：${notification.occurredAt}`,
-    `汇总：共 ${notification.total}，成功 ${notification.succeeded}，失败 ${notification.failed}`,
+    `触发方式：${notification.eventLabel}`,
+    `执行时间：${notification.occurredAt}（${notification.timezone}）`,
+    `执行汇总：共 ${notification.total}，成功 ${notification.succeeded}，失败 ${notification.failed}`,
     "",
   ];
   selectedResults.forEach((result) => lines.push(resultLine(result)));
@@ -397,10 +420,7 @@ function isSpecialUseHostname(hostname: string): boolean {
   );
 }
 
-export async function validateWebhookTarget(
-  url: string,
-  lookup: Lookup = defaultLookup,
-): Promise<string[]> {
+function validateWebhookUrlShape(url: string) {
   const parsed = parseUrl(url);
   if (!parsed) throw new WebhookTargetError("回调地址格式无效");
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -409,11 +429,18 @@ export async function validateWebhookTarget(
   if (parsed.username || parsed.password) {
     throw new WebhookTargetError("回调地址不能包含凭据");
   }
-
   const hostname = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
   if (!hostname || hostname === "localhost") {
     throw new WebhookTargetError("回调目标地址不安全");
   }
+  return { parsed, hostname };
+}
+
+export async function validateWebhookTarget(
+  url: string,
+  lookup: Lookup = defaultLookup,
+): Promise<string[]> {
+  const { hostname } = validateWebhookUrlShape(url);
 
   if (isIP(hostname)) {
     if (isUnsafeIp(hostname)) throw new WebhookTargetError("回调目标地址不安全");
@@ -433,6 +460,15 @@ export async function validateWebhookTarget(
     throw new WebhookTargetError("回调目标地址不安全");
   }
   return addresses;
+}
+
+export async function validateWebhookConfigurationTarget(
+  url: string,
+  lookup: Lookup = defaultLookup,
+) {
+  const { hostname } = validateWebhookUrlShape(url);
+  if (detectWebhookProvider(url) !== "generic") return [hostname];
+  return validateWebhookTarget(url, lookup);
 }
 
 export interface PinnedRequestOptions extends HttpRequestOptions {
@@ -511,6 +547,54 @@ function fetcherTransport(fetcher: Fetcher): WebhookTransport {
   };
 }
 
+const globalForWebhookProxy = globalThis as unknown as {
+  webhookProxyAgents?: Map<string, ProxyAgent>;
+};
+const webhookProxyAgents = globalForWebhookProxy.webhookProxyAgents ?? new Map<string, ProxyAgent>();
+globalForWebhookProxy.webhookProxyAgents = webhookProxyAgents;
+
+function normalizedProxyUrl(value: string | null | undefined) {
+  if (!value?.trim()) return null;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getConfiguredWebhookProxyUrl() {
+  return normalizedProxyUrl(
+    process.env.WEBHOOK_PROXY_URL ??
+    process.env.MIHOMO_PROXY_URL ??
+    process.env.PROXY_URL,
+  );
+}
+
+export function proxyWebhookTransport(proxyUrl: string): WebhookTransport {
+  let agent = webhookProxyAgents.get(proxyUrl);
+  if (!agent) {
+    agent = new ProxyAgent(proxyUrl);
+    webhookProxyAgents.set(proxyUrl, agent);
+  }
+  return async (url, request, _pinnedAddress, signal) => {
+    const response = await undiciFetch(url, {
+      method: request.init.method,
+      headers: request.init.headers,
+      body: request.init.body,
+      redirect: "manual",
+      signal,
+      dispatcher: agent,
+    });
+    return {
+      status: response.status,
+      cancelBody: async () => {
+        await response.body?.cancel();
+      },
+    };
+  };
+}
+
 export async function deliverWebhook(
   url: string,
   notification: CheckinNotification,
@@ -523,10 +607,25 @@ export async function deliverWebhook(
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   const delivery = async () => {
-    const addresses = await validateWebhookTarget(url, dependencies.lookup ?? defaultLookup);
-    const transport = dependencies.transport ??
-      (dependencies.fetcher ? fetcherTransport(dependencies.fetcher) : nodeWebhookTransport);
-    const response = await transport(target, request, addresses[0], controller.signal);
+    const proxyUrl = request.provider === "generic"
+      ? null
+      : normalizedProxyUrl(
+          dependencies.proxyUrl === undefined
+            ? getConfiguredWebhookProxyUrl()
+            : dependencies.proxyUrl,
+        );
+    let pinnedAddress = "";
+    let transport: WebhookTransport;
+    if (proxyUrl) {
+      validateWebhookUrlShape(url);
+      transport = dependencies.transport ?? proxyWebhookTransport(proxyUrl);
+    } else {
+      const addresses = await validateWebhookTarget(url, dependencies.lookup ?? defaultLookup);
+      pinnedAddress = addresses[0]!;
+      transport = dependencies.transport ??
+        (dependencies.fetcher ? fetcherTransport(dependencies.fetcher) : nodeWebhookTransport);
+    }
+    const response = await transport(target, request, pinnedAddress, controller.signal);
     const status = response.status;
     await response.cancelBody();
     return status;

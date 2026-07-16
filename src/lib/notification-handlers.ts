@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { getAuthenticatedUser, type AuthUser } from "./auth";
-import { now } from "./utils";
+import { formatLocalTime } from "./utils";
 import {
   createNotificationSettingsRepository,
   type NotificationSettingView,
@@ -9,7 +9,7 @@ import {
 import {
   WebhookTargetError,
   deliverWebhook,
-  validateWebhookTarget,
+  validateWebhookConfigurationTarget,
   type CheckinNotification,
   type WebhookDeliveryResult,
 } from "./webhook";
@@ -84,7 +84,7 @@ function knownConfigurationError(error: unknown) {
 export function createNotificationSettingsHandlers({
   authenticate,
   repository,
-  validateTarget = validateWebhookTarget,
+  validateTarget = validateWebhookConfigurationTarget,
 }: NotificationSettingsDependencies) {
   return {
     async GET(request: Request) {
@@ -128,17 +128,25 @@ export function createNotificationSettingsHandlers({
 
 function createTestNotification(): CheckinNotification {
   return {
+    schemaVersion: 1,
     event: "test",
-    occurredAt: now(),
+    eventLabel: "回调测试",
+    triggeredBy: "test",
+    occurredAt: formatLocalTime(new Date()),
+    timezone: "Asia/Shanghai",
     total: 1,
     succeeded: 1,
     failed: 0,
     results: [
       {
+        accountId: null,
         username: "示例账号",
         success: true,
+        status: "success",
         message: "通知测试成功",
         balance: null,
+        usedQuota: null,
+        income: null,
       },
     ],
   };
@@ -188,7 +196,7 @@ const repository = createNotificationSettingsRepository();
 export const notificationSettingsHandlers = createNotificationSettingsHandlers({
   authenticate: (request) => getAuthenticatedUser(request as Parameters<typeof getAuthenticatedUser>[0]),
   repository,
-  validateTarget: validateWebhookTarget,
+  validateTarget: validateWebhookConfigurationTarget,
 });
 
 export const testNotificationHandler = createTestNotificationHandler({

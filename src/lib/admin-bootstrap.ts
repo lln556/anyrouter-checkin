@@ -1,6 +1,7 @@
 import { truncates } from "bcryptjs";
+import { eq } from "drizzle-orm";
 
-import { hashPassword } from "./auth";
+import { hashPassword, verifyPassword } from "./auth";
 import { now } from "./utils";
 
 export type AdminConfig = {
@@ -19,6 +20,11 @@ type AdminUpsert = {
 type MaybePromise<T> = T | Promise<T>;
 
 export type AdminRepository = {
+  findByUsername(username: string): MaybePromise<{
+    password: string;
+    role: string;
+    approvalStatus: string;
+  } | null>;
   upsert(values: AdminUpsert): MaybePromise<void>;
 };
 
@@ -62,7 +68,22 @@ async function applyAdminConfig(
   config: AdminConfig,
   repository: AdminRepository,
 ): Promise<void> {
-  const password = await hashPassword(config.password);
+  const existing = await repository.findByUsername(config.username);
+  const passwordMatches = existing
+    ? await verifyPassword(config.password, existing.password).catch(() => false)
+    : false;
+  if (
+    existing &&
+    passwordMatches &&
+    existing.role === "admin" &&
+    existing.approvalStatus === "approved"
+  ) {
+    return;
+  }
+
+  const password = passwordMatches && existing
+    ? existing.password
+    : await hashPassword(config.password);
   await repository.upsert({
     username: config.username,
     password,
@@ -78,6 +99,17 @@ export async function ensureConfiguredAdmin(): Promise<void> {
 
   const [{ db }, { users }] = await Promise.all([import("./db"), import("./db/schema")]);
   const repository: AdminRepository = {
+    findByUsername(username) {
+      return db
+        .select({
+          password: users.password,
+          role: users.role,
+          approvalStatus: users.approvalStatus,
+        })
+        .from(users)
+        .where(eq(users.username, username))
+        .get() ?? null;
+    },
     upsert(values) {
       db.insert(users)
         .values(values)

@@ -225,6 +225,26 @@ export function initializeDatabase() {
       balance REAL,
       used_quota REAL,
       income REAL,
+      operation_id TEXT,
+      attempt_count INTEGER NOT NULL DEFAULT 1,
+      proxy_node TEXT,
+      proxy_ip TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS checkin_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      operation_id TEXT NOT NULL,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      attempt_number INTEGER NOT NULL,
+      node_name TEXT,
+      node_type TEXT,
+      outbound_ip TEXT,
+      success INTEGER NOT NULL,
+      status_code INTEGER,
+      message TEXT,
+      duration_ms INTEGER NOT NULL,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
 
@@ -253,6 +273,12 @@ export function initializeDatabase() {
       ON checkin_logs(account_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_checkin_logs_user_date
       ON checkin_logs(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_checkin_attempts_operation
+      ON checkin_attempts(operation_id);
+    CREATE INDEX IF NOT EXISTS idx_checkin_attempts_account_date
+      ON checkin_attempts(account_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_checkin_attempts_user_date
+      ON checkin_attempts(user_id, created_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_settings_user
       ON notification_settings(user_id);
   `);
@@ -261,6 +287,10 @@ export function initializeDatabase() {
   ensureColumn("accounts", "used_quota", "REAL");
   ensureColumn("checkin_logs", "used_quota", "REAL");
   ensureColumn("checkin_logs", "income", "REAL");
+  ensureColumn("checkin_logs", "operation_id", "TEXT");
+  ensureColumn("checkin_logs", "attempt_count", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn("checkin_logs", "proxy_node", "TEXT");
+  ensureColumn("checkin_logs", "proxy_ip", "TEXT");
   migrateAccountsTable();
   migrateLegacyTimestamps();
   repairV2LastCheckinTimestamps();

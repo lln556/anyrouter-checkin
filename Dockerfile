@@ -34,8 +34,8 @@ WORKDIR /app
 # Debian chromium-headless-shell has a different JS fingerprint than Playwright's
 # own Chromium; the latter is what Mac uses and passes AnyRouter bot detection.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN mkdir -p /ms-playwright /data \
-  && chown node:node /data /ms-playwright \
+RUN mkdir -p /ms-playwright /data/mihomo \
+  && chown node:node /data /data/mihomo /ms-playwright \
   && npm install --no-save playwright@1.61.1 \
   && ./node_modules/.bin/playwright install-deps chromium \
   && ./node_modules/.bin/playwright install chromium \

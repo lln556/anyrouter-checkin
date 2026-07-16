@@ -1,4 +1,12 @@
 services:
+  mihomo-init:
+    image: alpine:3.22
+    user: "0:0"
+    command: ["sh", "-c", "chown -R 1000:1000 /config && chmod 700 /config"]
+    volumes:
+      - mihomo-data:/config
+    restart: "no"
+
   anyrouter-web:
     build:
       context: .
@@ -8,6 +16,7 @@ services:
       - "3000:3000"
     volumes:
       - ./data:/data
+      - mihomo-data:/data/mihomo
     environment:
       DATABASE_PATH: /data/anyrouter.db
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
@@ -17,12 +26,21 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       ANYROUTER_BASE_URL: ${ANYROUTER_BASE_URL:-https://anyrouter.top}
       PROXY_URL: ${PROXY_URL:-http://host.docker.internal:7897}
+      MIHOMO_PROXY_URL: http://mihomo:7890
+      MIHOMO_CONTROLLER_URL: http://mihomo:9090
+      MIHOMO_CONFIG_PATH: /data/mihomo/config.yaml
+      MIHOMO_CONTROLLER_CONFIG_PATH: /root/.config/mihomo/config.yaml
+      MIHOMO_SECRET: ${MIHOMO_SECRET:-}
+      WEBHOOK_PROXY_URL: ${WEBHOOK_PROXY_URL:-http://mihomo:7890}
       CRON_SCHEDULE: ${CRON_SCHEDULE:-5 0 * * *}
       CRON_TIMEZONE: ${CRON_TIMEZONE:-Asia/Shanghai}
       DISABLE_CRON: ${DISABLE_CRON:-false}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      mihomo-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 30s
@@ -30,3 +48,18 @@ services:
       retries: 3
       start_period: 15s
     restart: unless-stopped
+
+  mihomo:
+    image: ${MIHOMO_IMAGE:-metacubex/mihomo:latest}
+    depends_on:
+      anyrouter-web:
+        condition: service_healthy
+    volumes:
+      - mihomo-data:/root/.config/mihomo
+    expose:
+      - "7890"
+      - "9090"
+    restart: unless-stopped
+
+volumes:
+  mihomo-data:

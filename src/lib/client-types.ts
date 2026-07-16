@@ -14,6 +14,45 @@ export type ProxySettingView = {
   source: "database" | "env" | "disabled" | "none";
 };
 
+export type MihomoSettingView = {
+  enabled: boolean;
+  configured: boolean;
+  maskedSubscriptionUrl: string | null;
+  maxRetries: number;
+};
+
+export type MihomoRuntimeView = {
+  available: boolean;
+  currentNode: string | null;
+  currentNodeType: string | null;
+  nodeCount: number;
+  nodes: Array<{
+    name: string;
+    type: string | null;
+    alive: boolean | null;
+    delayMs: number | null;
+  }>;
+  error: string | null;
+};
+
+export type CheckinAttemptView = {
+  id: number;
+  operationId: string;
+  accountId: number;
+  accountName: string;
+  ownerUsername: string;
+  attemptNumber: number;
+  operationAttemptCount: number;
+  nodeName: string | null;
+  nodeType: string | null;
+  outboundIp: string | null;
+  success: boolean;
+  statusCode: number | null;
+  message: string | null;
+  durationMs: number;
+  createdAt: string;
+};
+
 export type AccountView = {
   id: number;
   username: string;

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/client-api";
 import type { CheckinScheduleView, PendingUserView, ProxySettingView } from "@/lib/client-types";
 import { formatDateTime } from "@/lib/format";
+import { MihomoSettingsPanel } from "./mihomo-settings-panel";
 
 type ProxyResponse = { setting: ProxySettingView };
 type ScheduleResponse = { setting: CheckinScheduleView };
@@ -120,6 +121,8 @@ export function AdminControlPanel() {
   }
 
   return (
+    <>
+    <MihomoSettingsPanel />
     <div className="mb-6 grid gap-4 xl:grid-cols-3">
       <section className="rounded-md border bg-white p-4 shadow-sm">
         <div className="mb-4 flex items-start gap-3">
@@ -272,5 +275,6 @@ export function AdminControlPanel() {
         {message && <p className="mt-3 rounded-sm bg-muted px-3 py-2 text-xs text-muted-foreground">{message}</p>}
       </section>
     </div>
+    </>
   );
 }

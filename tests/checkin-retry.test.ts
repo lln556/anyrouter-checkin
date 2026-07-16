@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  isRiskControlFailure,
+  runCheckinWithRetry,
+} from "../src/lib/checkin-retry";
+
+test("risk-control detection only matches explicit block responses", () => {
+  assert.equal(isRiskControlFailure(403, "Forbidden"), true);
+  assert.equal(isRiskControlFailure(200, "http_ratelimit"), true);
+  assert.equal(isRiskControlFailure(401, "Session expired"), false);
+  assert.equal(isRiskControlFailure(0, "network timeout"), false);
+});
+
+test("retries a 403 on the next node and records both attempts", async () => {
+  const nodes = ["node-a", "node-b"];
+  let nodeIndex = 0;
+  let runs = 0;
+  const recorded: Array<{ attemptNumber: number; nodeName: string | null; success: boolean }> = [];
+  const result = await runCheckinWithRetry({
+    maxRetries: 1,
+    getMetadata: async () => ({ nodeName: nodes[nodeIndex]!, nodeType: "ss" }),
+    attempt: async () => {
+      runs += 1;
+      return runs === 1
+        ? { value: "blocked", success: false, statusCode: 403, message: "Forbidden", outboundIp: "1.1.1.1" }
+        : { value: "ok", success: true, statusCode: 200, message: "签到成功", outboundIp: "2.2.2.2" };
+    },
+    switchNode: async () => { nodeIndex += 1; },
+    recordAttempt: (attempt) => { recorded.push(attempt); },
+    wait: async () => undefined,
+  });
+
+  assert.equal(result.outcome.value, "ok");
+  assert.equal(result.attempts.length, 2);
+  assert.deepEqual(recorded.map(({ attemptNumber, nodeName, success }) => ({ attemptNumber, nodeName, success })), [
+    { attemptNumber: 1, nodeName: "node-a", success: false },
+    { attemptNumber: 2, nodeName: "node-b", success: true },
+  ]);
+});
+
+test("does not rotate for authentication failures", async () => {
+  let switches = 0;
+  const result = await runCheckinWithRetry({
+    maxRetries: 3,
+    getMetadata: async () => ({ nodeName: "node-a", nodeType: "ss" }),
+    attempt: async () => ({
+      value: "expired",
+      success: false,
+      statusCode: 401,
+      message: "Session expired",
+      outboundIp: null,
+    }),
+    switchNode: async () => { switches += 1; },
+    recordAttempt: () => undefined,
+    wait: async () => undefined,
+  });
+  assert.equal(result.attempts.length, 1);
+  assert.equal(switches, 0);
+});
+
+test("stops after the configured number of retries", async () => {
+  let switches = 0;
+  const result = await runCheckinWithRetry({
+    maxRetries: 2,
+    getMetadata: async () => ({ nodeName: `node-${switches}`, nodeType: "ss" }),
+    attempt: async () => ({
+      value: "blocked",
+      success: false,
+      statusCode: 403,
+      message: "403 Forbidden",
+      outboundIp: null,
+    }),
+    switchNode: async () => { switches += 1; },
+    recordAttempt: () => undefined,
+    wait: async () => undefined,
+  });
+  assert.equal(result.attempts.length, 3);
+  assert.equal(switches, 2);
+});

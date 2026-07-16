@@ -1,0 +1,97 @@
+export type ProxyAttemptMetadata = {
+  nodeName: string | null;
+  nodeType: string | null;
+};
+
+export type RetryAttemptOutcome<T> = {
+  value: T;
+  success: boolean;
+  statusCode: number | null;
+  message: string;
+  outboundIp: string | null;
+};
+
+export type RecordedAttempt<T> = ProxyAttemptMetadata & RetryAttemptOutcome<T> & {
+  attemptNumber: number;
+  durationMs: number;
+};
+
+export function isRiskControlFailure(statusCode: number | null, message: string) {
+  if (statusCode === 403) return true;
+  const normalized = message.toLowerCase();
+  return [
+    "http_ratelimit",
+    "403 forbidden",
+    "风控",
+    "代理 ip 被限制",
+    "you have been blocked",
+  ].some((part) => normalized.includes(part));
+}
+
+export async function runCheckinWithRetry<T>({
+  maxRetries,
+  getMetadata,
+  attempt,
+  switchNode,
+  recordAttempt,
+  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+}: {
+  maxRetries: number;
+  getMetadata: () => Promise<ProxyAttemptMetadata>;
+  attempt: (attemptNumber: number) => Promise<RetryAttemptOutcome<T>>;
+  switchNode: () => Promise<unknown>;
+  recordAttempt: (attempt: RecordedAttempt<T>) => Promise<void> | void;
+  wait?: (milliseconds: number) => Promise<void>;
+}) {
+  const attempts: RecordedAttempt<T>[] = [];
+  for (let attemptNumber = 1; attemptNumber <= maxRetries + 1; attemptNumber += 1) {
+    const metadata = await getMetadata().catch(() => ({ nodeName: null, nodeType: null }));
+    const startedAt = Date.now();
+    const outcome = await attempt(attemptNumber);
+    const recorded: RecordedAttempt<T> = {
+      ...metadata,
+      ...outcome,
+      attemptNumber,
+      durationMs: Date.now() - startedAt,
+    };
+    attempts.push(recorded);
+    await recordAttempt(recorded);
+    if (
+      outcome.success ||
+      attemptNumber > maxRetries ||
+      !isRiskControlFailure(outcome.statusCode, outcome.message)
+    ) {
+      return { outcome, attempts };
+    }
+    try {
+      await switchNode();
+    } catch (error) {
+      return {
+        outcome: {
+          ...outcome,
+          message: `${outcome.message}；换节点失败：${error instanceof Error ? error.message : "未知错误"}`,
+        },
+        attempts,
+      };
+    }
+    await wait(1_200);
+  }
+  throw new Error("签到重试状态异常");
+}
+
+let managedQueue: Promise<void> = Promise.resolve();
+
+export async function withManagedCheckinLock<T>(enabled: boolean, task: () => Promise<T>) {
+  if (!enabled) return task();
+  const previous = managedQueue;
+  let release: () => void = () => undefined;
+  managedQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous.catch(() => undefined);
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}

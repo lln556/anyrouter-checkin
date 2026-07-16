@@ -76,12 +76,25 @@ test("single sends an isolated owner payload and an owner-labelled payload to ev
   });
   assert.equal(calls.length, 3);
   assert.deepEqual(calls[0].notification, {
+    schemaVersion: 1,
     event: "single",
+    eventLabel: "用户单账号签到",
+    triggeredBy: "user",
     occurredAt: "2026-07-14 16:00:00",
+    timezone: "Asia/Shanghai",
     total: 1,
     succeeded: 1,
     failed: 0,
-    results: [{ username: "alpha", success: true, message: "ok", balance: 12.5 }],
+    results: [{
+      accountId: 10,
+      username: "alpha",
+      success: true,
+      status: "success",
+      message: "ok",
+      balance: 12.5,
+      usedQuota: 2,
+      income: 5,
+    }],
   });
   for (const adminCall of calls.slice(1)) {
     assert.equal(adminCall.notification.results[0].ownerUsername, "owner-one");
@@ -104,6 +117,8 @@ test("user batch sends one summary and never includes another user's results in 
     { total: owner.total, succeeded: owner.succeeded, failed: owner.failed },
     { total: 2, succeeded: 1, failed: 1 },
   );
+  assert.deepEqual(owner.results.map((result) => result.status), ["failed", "success"]);
+  assert.equal(owner.triggeredBy, "user");
 });
 
 test("scheduled groups owners and gives each admin one all-results summary", async () => {
@@ -118,6 +133,8 @@ test("scheduled groups owners and gives each admin one all-results summary", asy
   assert.deepEqual(ownerOne.results.map((result) => result.username), ["alpha"]);
   assert.deepEqual(ownerTwo.results.map((result) => result.username), ["beta", "gamma"]);
   assert.equal(ownerOne.results.some((result) => result.ownerUsername !== undefined), false);
+  assert.equal(ownerOne.triggeredBy, "system");
+  assert.equal(ownerTwo.results.some((result) => result.status === "failed"), true);
   for (const admin of calls.filter((call) => call.url.includes("admin"))) {
     assert.deepEqual(
       admin.notification.results.map((result) => result.ownerUsername),
@@ -179,6 +196,41 @@ test("an administrator who owns the results receives only the owner delivery", a
 
   assert.equal(calls.length, 2);
   assert.deepEqual(summary.administrators.map((item) => item.userId), [90]);
+});
+
+test("administrator callback receives a failed user-triggered check-in when the owner has no webhook", async () => {
+  const { calls, service } = fixture({
+    listAdministrators: async () => [{ userId: 90, username: "admin-one" }],
+    getSetting: async (userId) => userId === 90
+      ? { url: "https://hooks.example.com/admin-secret", enabled: true }
+      : null,
+  });
+
+  await service.notifySingle(1, results[1]);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].notification.triggeredBy, "user");
+  assert.equal(calls[0].notification.failed, 1);
+  assert.deepEqual(calls[0].notification.results.map((result) => result.status), ["failed"]);
+});
+
+test("administrator callback receives every success and failure from scheduled check-ins", async () => {
+  const { calls, service } = fixture({
+    listAdministrators: async () => [{ userId: 90, username: "admin-one" }],
+    getSetting: async (userId) => userId === 90
+      ? { url: "https://hooks.example.com/admin-secret", enabled: true }
+      : null,
+  });
+
+  await service.notifyScheduled(results);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].notification.event, "scheduled");
+  assert.equal(calls[0].notification.triggeredBy, "system");
+  assert.deepEqual(
+    calls[0].notification.results.map((result) => result.status),
+    ["success", "failed", "success"],
+  );
 });
 
 test("missing and disabled settings do not produce deliveries", async () => {

@@ -11,30 +11,43 @@ import {
   detectWebhookProvider,
   maskWebhookUrl,
   nodeWebhookTransport,
+  validateWebhookConfigurationTarget,
   validateWebhookTarget,
   type CheckinNotification,
   type WebhookTransport,
 } from "../src/lib/webhook";
 
 const notification: CheckinNotification = {
+  schemaVersion: 1,
   event: "user_batch",
+  eventLabel: "用户批量签到",
+  triggeredBy: "user",
   occurredAt: "2026-07-14T08:00:00.000Z",
+  timezone: "Asia/Shanghai",
   total: 2,
   succeeded: 1,
   failed: 1,
   results: [
     {
+      accountId: 1,
       username: "alice",
       success: true,
+      status: "success",
       message: "签到成功",
       balance: "12.50",
+      usedQuota: "3.50",
+      income: "5.00",
     },
     {
+      accountId: 2,
       username: "bob",
       ownerUsername: "admin",
       success: false,
+      status: "failed",
       message: "会话失效",
       balance: null,
+      usedQuota: null,
+      income: null,
     },
   ],
 };
@@ -162,11 +175,15 @@ test("bounds provider payloads without splitting UTF-8 characters", () => {
     succeeded: 250,
     failed: 0,
     results: Array.from({ length: 250 }, (_, index) => ({
+      accountId: index + 1,
       username: `账号${index}${"中".repeat(200)}`,
       ownerUsername: `管理员${"文".repeat(200)}`,
       success: true,
+      status: "success" as const,
       message: `签到成功${"好".repeat(2_000)}`,
       balance: 12.5,
+      usedQuota: 3.5,
+      income: 5,
     })),
   };
 
@@ -222,6 +239,28 @@ test("accepts only credential-free HTTP(S) targets", async () => {
   ]) {
     await assert.rejects(validateWebhookTarget(target, publicLookup), WebhookTargetError);
   }
+});
+
+test("official callback configuration tolerates proxy Fake-IP DNS without weakening generic validation", async () => {
+  let lookups = 0;
+  const fakeIpLookup = async () => {
+    lookups += 1;
+    return ["198.18.0.57"];
+  };
+  await validateWebhookConfigurationTarget(
+    "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret",
+    fakeIpLookup,
+  );
+  assert.equal(lookups, 0);
+
+  await assert.rejects(
+    validateWebhookConfigurationTarget(
+      "https://qyapi.weixin.qq.com.evil.com/hook",
+      fakeIpLookup,
+    ),
+    WebhookTargetError,
+  );
+  assert.equal(lookups, 1);
 });
 
 test("rejects local, private, reserved, and special-use IP literals", async () => {
@@ -331,6 +370,30 @@ test("pins delivery to the address returned by the validated lookup", async () =
   assert.equal(result.success, true);
   assert.equal(lookups, 1);
   assert.deepEqual(deliveredAddresses, ["8.8.8.8"]);
+});
+
+test("official callbacks use configured proxy transport without resolving Fake-IP locally", async () => {
+  let lookups = 0;
+  const pinnedAddresses: string[] = [];
+  const result = await deliverWebhook(
+    "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret",
+    notification,
+    {
+      proxyUrl: "http://proxy.internal:7890",
+      lookup: async () => {
+        lookups += 1;
+        return ["198.18.0.57"];
+      },
+      transport: async (_url, _request, pinnedAddress) => {
+        pinnedAddresses.push(pinnedAddress);
+        return { status: 204, cancelBody: async () => undefined };
+      },
+    },
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(lookups, 0);
+  assert.deepEqual(pinnedAddresses, [""]);
 });
 
 test("builds pinned Node request options with original Host and TLS SNI", () => {

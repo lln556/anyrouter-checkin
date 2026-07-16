@@ -26,6 +26,9 @@ function createRepository(initialUsers: StoredUser[] = []) {
   const upserted: Parameters<AdminRepository["upsert"]>[0][] = [];
 
   const repository: AdminRepository = {
+    findByUsername(username) {
+      return users.get(username) ?? null;
+    },
     upsert(values) {
       upserted.push(values);
       const existing = users.get(values.username);
@@ -172,8 +175,34 @@ test("refreshes the password and timestamp for an existing administrator", async
   assert.equal(state.users.get("root")?.id, 7);
 });
 
+test("keeps the session version when the configured administrator is unchanged", async () => {
+  const password = await import("../src/lib/auth").then(({ hashPassword }) =>
+    hashPassword("same-password"));
+  const state = createRepository([
+    {
+      id: 8,
+      username: "root",
+      password,
+      role: "admin",
+      approvalStatus: "approved",
+      updatedAt: "2026-07-16T00:00:00.000Z",
+    },
+  ]);
+
+  await bootstrapAdmin(
+    { ADMIN_USERNAME: "root", ADMIN_PASSWORD: "same-password" },
+    state.repository,
+  );
+
+  assert.equal(state.upserted.length, 0);
+  assert.equal(state.users.get("root")?.updatedAt, "2026-07-16T00:00:00.000Z");
+});
+
 test("does not access the repository when admin credentials are absent", async () => {
   const repository: AdminRepository = {
+    findByUsername() {
+      throw new Error("repository should not be accessed");
+    },
     upsert() {
       throw new Error("repository should not be accessed");
     },

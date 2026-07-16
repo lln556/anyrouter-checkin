@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
+
 import { and, eq } from "drizzle-orm";
 import type { BrowserContext } from "playwright";
 
@@ -10,8 +13,14 @@ import {
 } from "./anyrouter";
 import { createBrowserContext } from "./playwright-browser";
 import { db } from "./db";
-import { accounts, checkinLogs, type Account } from "./db/schema";
+import { accounts, checkinAttempts, checkinLogs, type Account } from "./db/schema";
 import { decrypt } from "./encryption";
+import {
+  runCheckinWithRetry,
+  withManagedCheckinLock,
+  type RetryAttemptOutcome,
+} from "./checkin-retry";
+import { createMihomoController, getMihomoSettings } from "./mihomo";
 
 export type CheckinServiceResult = {
   accountId: number;
@@ -66,64 +75,18 @@ export async function checkinAccount(
   }
 
   runningAccounts.add(account.id);
-  let context: BrowserContext | null = null;
-  let result: CheckinServiceResult;
   try {
-    context = existingContext ?? (await createBrowserContext());
-    let credentials: AnyRouterCredentials;
-    try {
-      credentials = getCredentials(account);
-    } catch (error) {
-      result = {
-        accountId: account.id,
-        username: account.anyrouterUsername,
-        success: false,
-        message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
-        balance: account.balance,
-        usedQuota: account.usedQuota,
-        income: null,
-      };
-      return persistResult(account, result);
-    }
-
-    const checkin = await checkinAnyRouterWithStats(context, credentials);
-    if (isAuthenticationFailure(checkin.status, { message: checkin.message })) {
-      result = {
-        accountId: account.id,
-        username: account.anyrouterUsername,
-        success: false,
-        message: SESSION_EXPIRED_HINT,
-        balance: account.balance,
-        usedQuota: account.usedQuota,
-        income: null,
-      };
-      return persistResult(account, result);
-    }
-
-    const balance = checkin.data?.after?.balance ?? account.balance;
-    const usedQuota = checkin.data?.after?.usedQuota ?? account.usedQuota;
-    let income: number | null = null;
-    if (checkin.success && checkin.data?.before && checkin.data.after) {
-      income = computeCheckinIncome(
-        checkin.data.before.balance,
-        checkin.data.before.usedQuota,
-        checkin.data.after.balance,
-        checkin.data.after.usedQuota,
-      );
-    }
-
-    result = {
-      accountId: account.id,
-      username: account.anyrouterUsername,
-      success: checkin.success,
-      message: checkin.message,
-      balance,
-      usedQuota,
-      income,
-    };
-    return persistResult(account, result);
+    const settings = getMihomoSettings();
+    const managed = settings.enabled && Boolean(settings.subscriptionUrl) && !existingContext;
+    return await withManagedCheckinLock(managed, () =>
+      executeCheckinOperation(
+        account,
+        existingContext,
+        managed,
+        managed ? settings.maxRetries : 0,
+      ));
   } catch (error) {
-    result = {
+    const result = {
       accountId: account.id,
       username: account.anyrouterUsername,
       success: false,
@@ -132,11 +95,172 @@ export async function checkinAccount(
       usedQuota: account.usedQuota,
       income: null,
     };
-    return persistResult(account, result);
+    return persistResult(account, result, {
+      operationId: randomUUID(),
+      attemptCount: 1,
+      proxyNode: null,
+      proxyIp: null,
+    });
   } finally {
     runningAccounts.delete(account.id);
-    if (!existingContext) await context?.close().catch(() => undefined);
   }
+}
+
+async function getOutboundIp(context: BrowserContext) {
+  try {
+    const response = await context.request.get("https://api.ipify.org?format=json", {
+      timeout: 8_000,
+    });
+    if (!response.ok()) return null;
+    const body = await response.json() as { ip?: unknown };
+    return typeof body.ip === "string" && isIP(body.ip) ? body.ip : null;
+  } catch {
+    return null;
+  }
+}
+
+async function executeAttempt(
+  account: Account,
+  credentials: AnyRouterCredentials,
+  existingContext: BrowserContext | undefined,
+  captureIp: boolean,
+): Promise<RetryAttemptOutcome<CheckinServiceResult>> {
+  const context = existingContext ?? (await createBrowserContext());
+  try {
+    const outboundIp = captureIp ? await getOutboundIp(context) : null;
+    const checkin = await checkinAnyRouterWithStats(context, credentials);
+    if (isAuthenticationFailure(checkin.status, { message: checkin.message })) {
+      const result = {
+        accountId: account.id,
+        username: account.anyrouterUsername,
+        success: false,
+        message: SESSION_EXPIRED_HINT,
+        balance: account.balance,
+        usedQuota: account.usedQuota,
+        income: null,
+      };
+      return {
+        value: result,
+        success: false,
+        statusCode: checkin.status,
+        message: result.message,
+        outboundIp,
+      };
+    }
+
+    const balance = checkin.data?.after?.balance ?? account.balance;
+    const usedQuota = checkin.data?.after?.usedQuota ?? account.usedQuota;
+    const income = checkin.success && checkin.data?.before && checkin.data.after
+      ? computeCheckinIncome(
+          checkin.data.before.balance,
+          checkin.data.before.usedQuota,
+          checkin.data.after.balance,
+          checkin.data.after.usedQuota,
+        )
+      : null;
+    const result = {
+      accountId: account.id,
+      username: account.anyrouterUsername,
+      success: checkin.success,
+      message: checkin.message,
+      balance,
+      usedQuota,
+      income,
+    };
+    return {
+      value: result,
+      success: result.success,
+      statusCode: checkin.status,
+      message: result.message,
+      outboundIp,
+    };
+  } catch (error) {
+    const result = {
+      accountId: account.id,
+      username: account.anyrouterUsername,
+      success: false,
+      message: error instanceof Error ? error.message : "签到发生未知错误",
+      balance: account.balance,
+      usedQuota: account.usedQuota,
+      income: null,
+    };
+    return {
+      value: result,
+      success: false,
+      statusCode: null,
+      message: result.message,
+      outboundIp: null,
+    };
+  } finally {
+    if (!existingContext) await context.close().catch(() => undefined);
+  }
+}
+
+async function executeCheckinOperation(
+  account: Account,
+  existingContext: BrowserContext | undefined,
+  managed: boolean,
+  maxRetries: number,
+) {
+  const operationId = randomUUID();
+  let credentials: AnyRouterCredentials;
+  try {
+    credentials = getCredentials(account);
+  } catch (error) {
+    const result = {
+      accountId: account.id,
+      username: account.anyrouterUsername,
+      success: false,
+      message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
+      balance: account.balance,
+      usedQuota: account.usedQuota,
+      income: null,
+    };
+    persistAttempt(account, operationId, 1, null, null, null, {
+      success: false,
+      statusCode: null,
+      message: result.message,
+    }, 0);
+    return persistResult(account, result, {
+      operationId,
+      attemptCount: 1,
+      proxyNode: null,
+      proxyIp: null,
+    });
+  }
+
+  const controller = createMihomoController();
+  const execution = await runCheckinWithRetry({
+    maxRetries,
+    getMetadata: async () => {
+      if (!managed) return { nodeName: null, nodeType: null };
+      const node = await controller.currentNode();
+      return { nodeName: node?.name ?? null, nodeType: node?.type ?? null };
+    },
+    attempt: () => executeAttempt(account, credentials, existingContext, managed),
+    switchNode: () => controller.selectNextNode(),
+    recordAttempt: (attempt) => persistAttempt(
+      account,
+      operationId,
+      attempt.attemptNumber,
+      attempt.nodeName,
+      attempt.nodeType,
+      attempt.outboundIp,
+      attempt,
+      attempt.durationMs,
+    ),
+  });
+  const lastAttempt = execution.attempts.at(-1)!;
+  const result = {
+    ...execution.outcome.value,
+    message: execution.outcome.message,
+  };
+  return persistResult(account, result, {
+    operationId,
+    attemptCount: execution.attempts.length,
+    proxyNode: lastAttempt.nodeName,
+    proxyIp: lastAttempt.outboundIp,
+  });
 }
 
 function computeCheckinIncome(
@@ -157,7 +281,42 @@ function computeCheckinIncome(
   return Number.isFinite(income) ? Number(Math.max(0, income).toFixed(6)) : null;
 }
 
-function persistResult(account: Account, result: CheckinServiceResult) {
+function persistAttempt(
+  account: Account,
+  operationId: string,
+  attemptNumber: number,
+  nodeName: string | null,
+  nodeType: string | null,
+  outboundIp: string | null,
+  outcome: { success: boolean; statusCode: number | null; message: string },
+  durationMs: number,
+) {
+  db.insert(checkinAttempts).values({
+    operationId,
+    accountId: account.id,
+    userId: account.userId,
+    attemptNumber,
+    nodeName,
+    nodeType,
+    outboundIp,
+    success: outcome.success,
+    statusCode: outcome.statusCode,
+    message: outcome.message,
+    durationMs,
+    createdAt: now(),
+  }).run();
+}
+
+function persistResult(
+  account: Account,
+  result: CheckinServiceResult,
+  metadata: {
+    operationId: string;
+    attemptCount: number;
+    proxyNode: string | null;
+    proxyIp: string | null;
+  },
+) {
   const timestamp = now();
   db.transaction((tx) => {
     tx.insert(checkinLogs)
@@ -169,6 +328,10 @@ function persistResult(account: Account, result: CheckinServiceResult) {
         balance: result.balance,
         usedQuota: result.usedQuota,
         income: result.income,
+        operationId: metadata.operationId,
+        attemptCount: metadata.attemptCount,
+        proxyNode: metadata.proxyNode,
+        proxyIp: metadata.proxyIp,
         createdAt: timestamp,
       })
       .run();
@@ -176,7 +339,7 @@ function persistResult(account: Account, result: CheckinServiceResult) {
       .set({
         balance: result.balance,
         usedQuota: result.usedQuota,
-        lastCheckinAt: result.success ? timestamp : account.lastCheckinAt,
+        lastCheckinAt: timestamp,
         lastCheckinStatus: result.success ? "success" : "failed",
         updatedAt: timestamp,
       })

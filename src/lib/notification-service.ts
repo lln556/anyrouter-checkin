@@ -71,13 +71,23 @@ function resultPayload(
   ownerUsername?: string,
 ): CheckinNotification["results"][number] {
   return {
+    accountId: result.accountId,
     username: result.username,
     ...(ownerUsername === undefined ? {} : { ownerUsername }),
     success: result.success,
+    status: result.success ? "success" : "failed",
     message: result.message,
     balance: result.balance,
+    usedQuota: result.usedQuota,
+    income: result.income,
   };
 }
+
+const EVENT_META = {
+  single: { eventLabel: "用户单账号签到", triggeredBy: "user" },
+  user_batch: { eventLabel: "用户批量签到", triggeredBy: "user" },
+  scheduled: { eventLabel: "系统定时签到", triggeredBy: "system" },
+} as const;
 
 function notification(
   event: Exclude<CheckinNotification["event"], "test">,
@@ -85,9 +95,14 @@ function notification(
   occurredAt: string,
   ownerNames?: Map<number, string>,
 ): CheckinNotification {
+  const meta = EVENT_META[event];
   return {
+    schemaVersion: 1,
     event,
+    eventLabel: meta.eventLabel,
+    triggeredBy: meta.triggeredBy,
     occurredAt,
+    timezone: "Asia/Shanghai",
     total: results.length,
     succeeded: results.filter((result) => result.success).length,
     failed: results.filter((result) => !result.success).length,

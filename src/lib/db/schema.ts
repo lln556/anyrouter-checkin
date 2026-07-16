@@ -64,6 +64,10 @@ export const checkinLogs = sqliteTable(
     balance: real("balance"),
     usedQuota: real("used_quota"),
     income: real("income"),
+    operationId: text("operation_id"),
+    attemptCount: integer("attempt_count").notNull().default(1),
+    proxyNode: text("proxy_node"),
+    proxyIp: text("proxy_ip"),
     createdAt: text("created_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
   },
   (table) => ({
@@ -72,6 +76,34 @@ export const checkinLogs = sqliteTable(
     createdAtIdx: index("idx_checkin_logs_date").on(table.createdAt),
     accountDateIdx: index("idx_checkin_logs_account_date").on(table.accountId, table.createdAt),
     userDateIdx: index("idx_checkin_logs_user_date").on(table.userId, table.createdAt),
+  }),
+);
+
+export const checkinAttempts = sqliteTable(
+  "checkin_attempts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    operationId: text("operation_id").notNull(),
+    accountId: integer("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    attemptNumber: integer("attempt_number").notNull(),
+    nodeName: text("node_name"),
+    nodeType: text("node_type"),
+    outboundIp: text("outbound_ip"),
+    success: integer("success", { mode: "boolean" }).notNull(),
+    statusCode: integer("status_code"),
+    message: text("message"),
+    durationMs: integer("duration_ms").notNull(),
+    createdAt: text("created_at").notNull().default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`),
+  },
+  (table) => ({
+    operationIdx: index("idx_checkin_attempts_operation").on(table.operationId),
+    accountDateIdx: index("idx_checkin_attempts_account_date").on(table.accountId, table.createdAt),
+    userDateIdx: index("idx_checkin_attempts_user_date").on(table.userId, table.createdAt),
   }),
 );
 
@@ -103,6 +135,7 @@ export type NewUser = typeof users.$inferInsert;
 export type Account = typeof accounts.$inferSelect;
 export type NewAccount = typeof accounts.$inferInsert;
 export type CheckinLog = typeof checkinLogs.$inferSelect;
+export type CheckinAttempt = typeof checkinAttempts.$inferSelect;
 export type NotificationSettings = typeof notificationSettings.$inferSelect;
 export type NewNotificationSettings = typeof notificationSettings.$inferInsert;
 export type SystemSettings = typeof systemSettings.$inferSelect;

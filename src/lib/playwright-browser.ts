@@ -11,7 +11,9 @@ const globalForBrowser = globalThis as unknown as {
 
 async function launchBrowser() {
   const { createAdminSettingsRepository, resolveProxyUrl } = await import("./admin-settings");
-  const proxyUrl = resolveProxyUrl(await createAdminSettingsRepository().getProxyUrl(), process.env.PROXY_URL);
+  const { getManagedProxyUrl } = await import("./mihomo");
+  const proxyUrl = getManagedProxyUrl() ??
+    resolveProxyUrl(await createAdminSettingsRepository().getProxyUrl(), process.env.PROXY_URL);
   const args = ["--no-sandbox", "--disable-setuid-sandbox"];
   if (proxyUrl) {
     args.push(`--proxy-server=${proxyUrl}`);
