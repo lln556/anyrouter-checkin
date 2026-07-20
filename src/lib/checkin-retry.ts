@@ -28,6 +28,26 @@ export function isRiskControlFailure(statusCode: number | null, message: string)
   ].some((part) => normalized.includes(part));
 }
 
+export function isTransientTransportFailure(message: string) {
+  const normalized = message.toLowerCase();
+  return [
+    "net::err_connection_closed",
+    "net::err_connection_reset",
+    "net::err_connection_refused",
+    "net::err_proxy_connection_failed",
+    "net::err_tunnel_connection_failed",
+    "net::err_timed_out",
+    "econnreset",
+    "econnrefused",
+    "etimedout",
+    "socket hang up",
+  ].some((part) => normalized.includes(part));
+}
+
+export function isRetryableCheckinFailure(statusCode: number | null, message: string) {
+  return isRiskControlFailure(statusCode, message) || isTransientTransportFailure(message);
+}
+
 export async function runCheckinWithRetry<T>({
   maxRetries,
   getMetadata,
@@ -59,7 +79,7 @@ export async function runCheckinWithRetry<T>({
     if (
       outcome.success ||
       attemptNumber > maxRetries ||
-      !isRiskControlFailure(outcome.statusCode, outcome.message)
+      !isRetryableCheckinFailure(outcome.statusCode, outcome.message)
     ) {
       return { outcome, attempts };
     }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isRetryableCheckinFailure,
   isRiskControlFailure,
   runCheckinWithRetry,
 } from "../src/lib/checkin-retry";
@@ -11,6 +12,18 @@ test("risk-control detection only matches explicit block responses", () => {
   assert.equal(isRiskControlFailure(200, "http_ratelimit"), true);
   assert.equal(isRiskControlFailure(401, "Session expired"), false);
   assert.equal(isRiskControlFailure(0, "network timeout"), false);
+});
+
+test("retry detection includes recognized transient transport errors", () => {
+  assert.equal(
+    isRetryableCheckinFailure(
+      null,
+      "page.goto: net::ERR_CONNECTION_CLOSED at https://anyrouter.top/",
+    ),
+    true,
+  );
+  assert.equal(isRetryableCheckinFailure(401, "Session expired"), false);
+  assert.equal(isRetryableCheckinFailure(200, "签到次数已用完"), false);
 });
 
 test("retries a 403 on the next node and records both attempts", async () => {
@@ -37,6 +50,39 @@ test("retries a 403 on the next node and records both attempts", async () => {
   assert.deepEqual(recorded.map(({ attemptNumber, nodeName, success }) => ({ attemptNumber, nodeName, success })), [
     { attemptNumber: 1, nodeName: "node-a", success: false },
     { attemptNumber: 2, nodeName: "node-b", success: true },
+  ]);
+});
+
+test("switches nodes after a transient connection closure", async () => {
+  let nodeIndex = 0;
+  const nodes = ["node-a", "node-b"];
+  const result = await runCheckinWithRetry({
+    maxRetries: 1,
+    getMetadata: async () => ({ nodeName: nodes[nodeIndex]!, nodeType: "ss" }),
+    attempt: async (attemptNumber) => attemptNumber === 1
+      ? {
+          value: "connection closed",
+          success: false,
+          statusCode: null,
+          message: "page.goto: net::ERR_CONNECTION_CLOSED at https://anyrouter.top/",
+          outboundIp: null,
+        }
+      : {
+          value: "ok",
+          success: true,
+          statusCode: 200,
+          message: "签到成功",
+          outboundIp: "2.2.2.2",
+        },
+    switchNode: async () => { nodeIndex += 1; },
+    recordAttempt: () => undefined,
+    wait: async () => undefined,
+  });
+
+  assert.equal(result.outcome.value, "ok");
+  assert.deepEqual(result.attempts.map(({ attemptNumber, nodeName }) => ({ attemptNumber, nodeName })), [
+    { attemptNumber: 1, nodeName: "node-a" },
+    { attemptNumber: 2, nodeName: "node-b" },
   ]);
 });
 

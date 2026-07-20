@@ -49,7 +49,7 @@ openssl rand -base64 24
 数据库持久化到 `./data/anyrouter.db`。默认通过
 `host.docker.internal:7897` 访问宿主机代理；如代理位于其他地址，修改 `PROXY_URL`。
 Compose 同时启动一个只在容器网络开放的 Mihomo sidecar。管理员可在「平台账号」中保存加密的
-订阅链接并设置风控重试次数；HTTP 403 等明确风控响应会切换健康节点后重试。每次尝试使用的节点、
+订阅链接并设置风控重试次数；HTTP 403 等明确风控响应或连接关闭、重置等瞬态传输错误会切换健康节点后重试。每次尝试使用的节点、
 出口 IP、HTTP 状态和耗时仅管理员可见。未启用 Mihomo 时继续使用 `PROXY_URL`。
 容器只安装 Chromium headless shell，不包含桌面浏览器或操作系统内核。
 
