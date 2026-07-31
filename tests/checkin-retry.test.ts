@@ -22,6 +22,10 @@ test("retry detection includes recognized transient transport errors", () => {
     ),
     true,
   );
+  assert.equal(isRetryableCheckinFailure(502, "Check-in returned HTTP 502"), true);
+  assert.equal(isRetryableCheckinFailure(503, "Service Unavailable"), true);
+  assert.equal(isRetryableCheckinFailure(504, "Gateway Timeout"), true);
+  assert.equal(isRetryableCheckinFailure(500, "Internal Server Error"), false);
   assert.equal(isRetryableCheckinFailure(401, "Session expired"), false);
   assert.equal(isRetryableCheckinFailure(200, "签到次数已用完"), false);
 });
@@ -66,6 +70,39 @@ test("switches nodes after a transient connection closure", async () => {
           statusCode: null,
           message: "page.goto: net::ERR_CONNECTION_CLOSED at https://anyrouter.top/",
           outboundIp: null,
+        }
+      : {
+          value: "ok",
+          success: true,
+          statusCode: 200,
+          message: "签到成功",
+          outboundIp: "2.2.2.2",
+        },
+    switchNode: async () => { nodeIndex += 1; },
+    recordAttempt: () => undefined,
+    wait: async () => undefined,
+  });
+
+  assert.equal(result.outcome.value, "ok");
+  assert.deepEqual(result.attempts.map(({ attemptNumber, nodeName }) => ({ attemptNumber, nodeName })), [
+    { attemptNumber: 1, nodeName: "node-a" },
+    { attemptNumber: 2, nodeName: "node-b" },
+  ]);
+});
+
+test("switches nodes after a transient gateway failure", async () => {
+  let nodeIndex = 0;
+  const nodes = ["node-a", "node-b"];
+  const result = await runCheckinWithRetry({
+    maxRetries: 1,
+    getMetadata: async () => ({ nodeName: nodes[nodeIndex]!, nodeType: "ss" }),
+    attempt: async (attemptNumber) => attemptNumber === 1
+      ? {
+          value: "bad gateway",
+          success: false,
+          statusCode: 502,
+          message: "Check-in returned HTTP 502",
+          outboundIp: "1.1.1.1",
         }
       : {
           value: "ok",

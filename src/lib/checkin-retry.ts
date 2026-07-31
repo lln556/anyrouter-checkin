@@ -44,8 +44,14 @@ export function isTransientTransportFailure(message: string) {
   ].some((part) => normalized.includes(part));
 }
 
+export function isTransientGatewayFailure(statusCode: number | null) {
+  return statusCode === 502 || statusCode === 503 || statusCode === 504;
+}
+
 export function isRetryableCheckinFailure(statusCode: number | null, message: string) {
-  return isRiskControlFailure(statusCode, message) || isTransientTransportFailure(message);
+  return isRiskControlFailure(statusCode, message) ||
+    isTransientGatewayFailure(statusCode) ||
+    isTransientTransportFailure(message);
 }
 
 export async function runCheckinWithRetry<T>({
