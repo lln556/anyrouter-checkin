@@ -43,8 +43,8 @@ cp .env.example .env
 ./scripts/deploy.sh
 ```
 
-访问：`http://127.0.0.1:3000`  
-首次打开后注册平台账号，再粘贴 AnyRouter 浏览器中的 `session` cookie 添加账号。
+访问 `http://127.0.0.1:3000`。  
+首次打开后注册平台账号，再粘贴 AnyRouter 控制台「安全」页「访问令牌（Access tokens）」生成的 `nap_` 访问令牌（需勾选 `profile:read`、`wallet:read`、`wallet:write`）添加账号。
 
 ## 运维脚本
 
@@ -106,8 +106,7 @@ cp .env.example .env
 入口，直接访问管理员 API 会返回 403。
 
 Mihomo 的 7890/9090 端口只通过 Compose 网络暴露，不映射到宿主机。禁用 Mihomo 后签到会继续
-使用 `PROXY_URL`。只有 HTTP 403、`http_ratelimit` 等明确风控结果会换节点；凭证过期和普通网络
-错误不会触发节点轮换。Compose 中的 `mihomo-init` 是一次性权限初始化任务，正常完成后显示为
+使用 `PROXY_URL`。只有 WAF 403、`http_ratelimit` 等明确风控结果及瞬态网络或网关错误会换节点；令牌失效、PAT 权限不足（403 `ACCESS_TOKEN_SCOPE_DENIED`）、Turnstile 人机验证和普通业务错误不会触发节点轮换。Compose 中的 `mihomo-init` 是一次性权限初始化任务，正常完成后显示为
 `Exited (0)`，不需要保持运行。
 
 ## 手动触发签到
