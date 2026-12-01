@@ -1,3 +1,5 @@
+import type { AnyRouterFailureKind } from "./anyrouter";
+
 export type ProxyAttemptMetadata = {
   nodeName: string | null;
   nodeType: string | null;
@@ -8,6 +10,7 @@ export type RetryAttemptOutcome<T> = {
   success: boolean;
   statusCode: number | null;
   message: string;
+  failureKind?: AnyRouterFailureKind;
   outboundIp: string | null;
 };
 
@@ -16,7 +19,21 @@ export type RecordedAttempt<T> = ProxyAttemptMetadata & RetryAttemptOutcome<T> &
   durationMs: number;
 };
 
-export function isRiskControlFailure(statusCode: number | null, message: string) {
+const NON_RETRYABLE_FAILURE_KINDS = new Set<AnyRouterFailureKind>([
+  "auth",
+  "scope",
+  "turnstile",
+  "disabled",
+]);
+
+export function isRiskControlFailure(
+  statusCode: number | null,
+  message: string,
+  failureKind?: AnyRouterFailureKind,
+) {
+  if (failureKind) {
+    return failureKind === "risk_control";
+  }
   if (statusCode === 403) return true;
   const normalized = message.toLowerCase();
   return [
@@ -48,8 +65,15 @@ export function isTransientGatewayFailure(statusCode: number | null) {
   return statusCode === 502 || statusCode === 503 || statusCode === 504;
 }
 
-export function isRetryableCheckinFailure(statusCode: number | null, message: string) {
-  return isRiskControlFailure(statusCode, message) ||
+export function isRetryableCheckinFailure(
+  statusCode: number | null,
+  message: string,
+  failureKind?: AnyRouterFailureKind,
+) {
+  if (failureKind && NON_RETRYABLE_FAILURE_KINDS.has(failureKind)) {
+    return false;
+  }
+  return isRiskControlFailure(statusCode, message, failureKind) ||
     isTransientGatewayFailure(statusCode) ||
     isTransientTransportFailure(message);
 }
@@ -85,7 +109,7 @@ export async function runCheckinWithRetry<T>({
     if (
       outcome.success ||
       attemptNumber > maxRetries ||
-      !isRetryableCheckinFailure(outcome.statusCode, outcome.message)
+      !isRetryableCheckinFailure(outcome.statusCode, outcome.message, outcome.failureKind)
     ) {
       return { outcome, attempts };
     }

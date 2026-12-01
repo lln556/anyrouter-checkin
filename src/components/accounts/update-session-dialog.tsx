@@ -1,11 +1,10 @@
 "use client";
 
-import { Hash, KeyRound, LoaderCircle } from "lucide-react";
+import { KeyRound, LoaderCircle } from "lucide-react";
 import { FormEvent, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/client-api";
 import type { AccountView } from "@/lib/client-types";
 
@@ -30,21 +29,17 @@ export function UpdateSessionDialog({
     setLoading(true);
     setError("");
     const data = new FormData(event.currentTarget);
-    const session = String(data.get("session") ?? "").trim();
-    const apiUser = String(data.get("apiUser") ?? "").trim();
+    const accessToken = String(data.get("accessToken") ?? "").trim();
     try {
       await apiFetch(`/api/accounts/${account.id}`, {
         method: "PUT",
-        body: JSON.stringify({
-          session: session || undefined,
-          apiUser: apiUser || undefined,
-        }),
+        body: JSON.stringify({ accessToken }),
       });
-      toast.success("凭证已更新");
+      toast.success("访问令牌已更新");
       await onUpdated();
       onClose();
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "更新凭证失败");
+      setError(requestError instanceof Error ? requestError.message : "更新访问令牌失败");
     } finally {
       setLoading(false);
     }
@@ -54,37 +49,27 @@ export function UpdateSessionDialog({
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" role="dialog" aria-modal="true">
       <form onSubmit={submit} className="w-full max-w-lg rounded-md border bg-white p-5 shadow-lg">
         <div className="mb-4">
-          <h2 className="text-lg font-semibold">更新凭证</h2>
+          <h2 className="text-lg font-semibold">更新访问令牌</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            账号「{account.username}」失效后，请重新复制 session 与 New-Api-User。
+            为账号「{account.username}」粘贴 AnyRouter「安全 → 访问令牌（Access tokens）」中生成的
+            <code className="mx-1 rounded bg-muted px-1 py-0.5 text-xs">nap_</code>
+            令牌（需勾选 <code className="mx-0.5 text-xs">profile:read</code>、
+            <code className="mx-0.5 text-xs">wallet:read</code>、
+            <code className="mx-0.5 text-xs">wallet:write</code>）。
           </p>
         </div>
 
         <div className="space-y-4">
           <label className="block space-y-2 text-sm font-semibold">
-            New-Api-User
-            <div className="relative">
-              <Hash className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                className="pl-10 font-data"
-                name="apiUser"
-                defaultValue={account.apiUser}
-                placeholder="例如：12345"
-                autoComplete="off"
-                inputMode="numeric"
-              />
-            </div>
-          </label>
-
-          <label className="block space-y-2 text-sm font-semibold">
-            Session Cookie
+            访问令牌（Personal Access Token）
             <div className="relative">
               <KeyRound className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
               <textarea
-                name="session"
-                rows={5}
-                placeholder="粘贴新的 session 值（可不改则留空）"
-                className="min-h-[120px] w-full rounded-md border bg-white px-10 py-3 text-sm outline-none ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                name="accessToken"
+                required
+                rows={4}
+                placeholder="粘贴以 nap_ 开头的访问令牌"
+                className="min-h-[112px] w-full rounded-md border bg-white px-10 py-3 font-data text-sm outline-none ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 autoComplete="off"
                 spellCheck={false}
               />

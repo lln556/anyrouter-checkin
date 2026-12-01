@@ -12,15 +12,14 @@ import {
   verifyToken,
 } from "../src/lib/auth";
 import {
-  extractSessionFromLogin,
+  isAccessTokenScopeFailure,
   isAuthenticationFailure,
   isCheckinSuccessful,
+  normalizeAccessToken,
   normalizeApiUser,
-  normalizeSession,
   parseAccountStatsPayload,
   parseBalancePayload,
   parseProfilePayload,
-  parseSessionCookie,
 } from "../src/lib/anyrouter";
 
 process.env.ENCRYPTION_KEY = "11".repeat(32);
@@ -75,24 +74,15 @@ test("authenticated sessions use current database approval, role, and version", 
 });
 
 test("AnyRouter response parsers handle supported payload shapes", () => {
-  assert.equal(extractSessionFromLogin({ data: { token: "abc123" } }), "session=abc123");
-  assert.equal(normalizeSession("raw-session-token"), "session=raw-session-token");
-  assert.equal(normalizeSession("session=raw-session-token; Path=/"), "session=raw-session-token");
-  assert.equal(normalizeSession("Bearer raw-session-token"), "session=raw-session-token");
-  assert.equal(normalizeSession('"session=raw-session-token"'), "session=raw-session-token");
-  assert.equal(normalizeSession("foo=bar"), null);
+  const token = "nap_0123456789abcdef_ABCDEF-0123";
+  assert.equal(normalizeAccessToken(token), token);
+  assert.equal(normalizeAccessToken(`Bearer ${token}`), token);
+  assert.equal(normalizeAccessToken(`"${token}"`), token);
+  assert.equal(normalizeAccessToken("session=raw-session-token"), null);
+  assert.equal(normalizeAccessToken("foo=bar"), null);
   assert.equal(normalizeApiUser("12345"), "12345");
   assert.equal(normalizeApiUser("0"), null);
   assert.equal(normalizeApiUser("-1"), null);
-  const base64Session =
-    "MTc4MzkyMTU0OXxEWDhFQVFMX2dBQUJFQUVRQUFEX2t2LUFBQVVHYzNSeWFXNW5EQVlBQkhKdmJHVURhVzUwQkFJQUFnWnpkSEpwYm1jTUNBQUdjM1JoZEhWekEybHVkQVFDQUFJR2MzUnlhVzVuREFjQUJXZHliM1Z3Qm5OMGNtbHVad3dKQUFka1pXWmhkV3gwQm5OMGNtbHVad3dFQUFKcFpBTnBiblFFQlFEOUJJT3NCbk4wY21sdVp3d0tBQWgxYzJWeWJtRnRaUVp6ZEhKcGJtY01DQUFHUkdGdVkybHV8x974HKuWdJjXRXCG2WmZjG3znXswFtlFaQnSl9m6FQ4=";
-  assert.equal(normalizeSession(base64Session), `session=${base64Session}`);
-  assert.equal(normalizeSession(`session=${base64Session}`), `session=${base64Session}`);
-  assert.deepEqual(parseSessionCookie("session=abc.def-ghi; Path=/; HttpOnly"), {
-    name: "session",
-    value: "abc.def-ghi",
-    serialized: "session=abc.def-ghi",
-  });
   assert.equal(parseBalancePayload({ data: { quota: 1_250_000 } }), 2.5);
   assert.deepEqual(parseAccountStatsPayload({ data: { quota: 1_250_000, used_quota: 250_000 } }), {
     balance: 2.5,
@@ -105,7 +95,23 @@ test("AnyRouter response parsers handle supported payload shapes", () => {
     apiUser: "12345",
   });
   assert.equal(isCheckinSuccessful({ message: "今日已签到" }), true);
+  assert.equal(isCheckinSuccessful({ message: "Already checked in today", success: false }), true);
+  assert.equal(isAuthenticationFailure(401, { message: "Invalid access token" }), true);
   assert.equal(isAuthenticationFailure(200, { message: "请登录后重试" }), true);
-  assert.equal(isAuthenticationFailure(200, { message: "无权进行此操作，未提供 New-Api-User" }), true);
+  assert.equal(isAuthenticationFailure(200, { code: "ACCESS_TOKEN_EXPIRED", message: "Access token has expired" }), true);
+  assert.equal(
+    isAccessTokenScopeFailure(403, {
+      code: "ACCESS_TOKEN_SCOPE_DENIED",
+      message: "Access token lacks the required permission: wallet:write",
+    }),
+    true,
+  );
+  assert.equal(
+    isAuthenticationFailure(403, {
+      code: "ACCESS_TOKEN_SCOPE_DENIED",
+      message: "Access token lacks the required permission: wallet:write",
+    }),
+    false,
+  );
   assert.equal(isAuthenticationFailure(403, { message: "AnyRouter 防护/限流拦截（http_ratelimit）" }), false);
 });

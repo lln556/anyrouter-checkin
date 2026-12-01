@@ -105,7 +105,7 @@ export function AccountCard({ account, onChanged }: { account: AccountView; onCh
                 <AutoBadge active={account.isActive} />
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Session 更新于 {formatDateTime(account.sessionRefreshedAt ?? account.createdAt)}
+                令牌更新于 {formatDateTime(account.sessionRefreshedAt ?? account.createdAt)}
               </p>
             </div>
           </div>

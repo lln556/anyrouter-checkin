@@ -9,10 +9,19 @@ type BrowserApiResponse = {
   text: string;
 };
 
+export type AnyRouterFailureKind =
+  | "auth"
+  | "scope"
+  | "turnstile"
+  | "risk_control"
+  | "disabled"
+  | "other";
+
 export type AnyRouterResult<T = undefined> = {
   success: boolean;
   status: number;
   message: string;
+  failureKind?: AnyRouterFailureKind;
   data?: T;
 };
 
@@ -29,9 +38,34 @@ export type AnyRouterAccountStats = {
 };
 
 export type AnyRouterCredentials = {
-  session: string;
-  apiUser: string;
+  accessToken: string;
 };
+
+export type AnyRouterCheckinStatus = {
+  enabled: boolean;
+  checkedInToday: boolean;
+  todayAwarded: number | null;
+};
+
+export type AnyRouterCheckinExecution = AnyRouterResult<{
+  before: AnyRouterAccountStats | null;
+  after: AnyRouterAccountStats | null;
+  awarded: number | null;
+  alreadyCheckedIn?: boolean;
+}>;
+
+const ACCESS_TOKEN_SCOPE_CODES = new Set([
+  "ACCESS_TOKEN_SCOPE_DENIED",
+  "ACCESS_TOKEN_ROUTE_UNDECLARED",
+  "AUTH_SESSION_REQUIRED",
+]);
+
+const AUTH_FAILURE_CODES = new Set([
+  "AUTH_UNAUTHORIZED",
+  "AUTH_USER_DISABLED",
+  "AUTH_USER_INVALID",
+  "ACCESS_TOKEN_EXPIRED",
+]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
@@ -51,12 +85,61 @@ function htmlToText(text: string) {
     .trim();
 }
 
-function readMessage(body: unknown, fallback: string) {
+function readRawMessage(body: unknown): string {
   const record = asRecord(body);
   const message = record?.message ?? record?.msg ?? record?.error;
-  if (typeof message === "string" && message.trim()) return message;
-  // 如果 fallback 是 HTML 页面（比如 CDN/WAF 返回的 403 页面），
-  // 就不要把原始 HTML 暴露给用户
+  return typeof message === "string" ? message.trim() : "";
+}
+
+function readErrorCode(body: unknown): string {
+  const record = asRecord(body);
+  return typeof record?.code === "string" ? record.code.trim().toUpperCase() : "";
+}
+
+function looksLikeWafBlock(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    looksLikeHtml(text) ||
+    lower.includes("http_ratelimit") ||
+    lower.includes("you have been blocked") ||
+    lower.includes("403 forbidden")
+  );
+}
+
+export function classifyAnyRouterFailure(
+  status: number,
+  body: unknown,
+  fallbackText = "",
+): AnyRouterFailureKind {
+  if (isAccessTokenScopeFailure(status, body)) return "scope";
+  if (isAuthenticationFailure(status, body)) return "auth";
+  if (isTurnstileFailure(body)) return "turnstile";
+  const rawMessage = readRawMessage(body);
+  if (rawMessage.toLowerCase().includes("check-in feature is not enabled")) return "disabled";
+  if (status === 403 || looksLikeWafBlock(fallbackText) || looksLikeWafBlock(rawMessage)) {
+    return "risk_control";
+  }
+  return "other";
+}
+
+function formatScopeFailureMessage(rawMessage: string): string {
+  if (rawMessage.startsWith("访问令牌缺少权限")) return rawMessage;
+  const scopeMatch = /\b([a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*)\b/i.exec(rawMessage);
+  if (scopeMatch?.[1]) {
+    return `访问令牌缺少权限（${scopeMatch[1]}），请在 AnyRouter 控制台勾选 profile:read、wallet:read、wallet:write`;
+  }
+  return "访问令牌缺少权限，请在 AnyRouter 控制台勾选 profile:read、wallet:read、wallet:write";
+}
+
+function readMessage(body: unknown, fallback: string, status = 0): string {
+  const rawMessage = readRawMessage(body);
+  if (isAccessTokenScopeFailure(status, body)) {
+    return formatScopeFailureMessage(rawMessage);
+  }
+  if (isTurnstileFailure(body)) {
+    return "AnyRouter 开启了 Turnstile 人机验证，无法自动签到，请在网站手动完成";
+  }
+  if (rawMessage) return rawMessage;
   if (looksLikeHtml(fallback)) {
     const text = htmlToText(fallback).toLowerCase();
     if (text.includes("http_ratelimit")) {
@@ -65,16 +148,10 @@ function readMessage(body: unknown, fallback: string) {
     if (text.includes("you have been blocked") || text.includes("forbidden")) {
       return "AnyRouter 防护返回 403 Forbidden，可能是请求过于频繁、代理 IP 被限制或风控拦截";
     }
-    return "AnyRouter 返回了非 JSON 响应（可能是 session 过期或被防火墙拦截）";
+    return "AnyRouter 返回了非 JSON 响应（可能是凭证失效或被防火墙拦截）";
   }
   return fallback;
 }
-
-export type ParsedSessionCookie = {
-  name: string;
-  value: string;
-  serialized: string;
-};
 
 function stripWrappingQuotes(value: string) {
   if (
@@ -86,126 +163,163 @@ function stripWrappingQuotes(value: string) {
   return value;
 }
 
-function hasDisallowedCookieChars(value: string) {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    // Chromium 拒绝控制字符；空格/分号/逗号也会导致 cookie 字段非法
-    if (code <= 0x1f || code === 0x7f || code === 0x20 || code === 0x3b || code === 0x2c) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * 判断是否像 "其它 cookie 名=值"。
- * AnyRouter session 常见为较长 base64，末尾可带 = / == 填充，绝不能误拒。
- */
-function looksLikeOtherCookiePair(value: string) {
-  // 真实 session 通常很长；短的 name=value 才像误粘贴的其它 cookie
-  if (value.length >= 40) return false;
-
-  const match = /^([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(.+)$/.exec(value);
-  if (!match) return false;
-  if (match[1].toLowerCase() === "session") return false;
-  return true;
-}
-
-/**
- * 兼容用户从浏览器复制的多种 session 形态：
- * - 纯 cookie 值
- * - session=...
- * - Bearer ...
- * - 带 Path/HttpOnly 等属性的整段 cookie
- * - 前后引号/空白/换行
- */
-export function parseSessionCookie(value: string): ParsedSessionCookie | null {
-  let raw = stripWrappingQuotes(value.trim().replace(/^\uFEFF/, ""));
-  if (!raw) return null;
-
-  raw = raw.replace(/^Bearer\s+/i, "").trim();
-  raw = stripWrappingQuotes(raw);
-  raw = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
-  if (!raw) return null;
-
-  let cookieValue = raw;
-  if (/^session\s*=/i.test(raw)) {
-    cookieValue = raw.replace(/^session\s*=/i, "").split(";", 1)[0]?.trim() ?? "";
-  } else {
-    const embedded = /(?:^|;\s*)session\s*=\s*([^;]+)/i.exec(raw);
-    if (embedded?.[1]) {
-      cookieValue = embedded[1].trim();
-    } else if (raw.includes(";")) {
-      return null;
-    } else if (looksLikeOtherCookiePair(raw)) {
-      return null;
-    }
-  }
-
-  cookieValue = stripWrappingQuotes(cookieValue).trim();
-  if (!cookieValue || hasDisallowedCookieChars(cookieValue)) return null;
-
+function shanghaiDateParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: "Asia/Shanghai",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
   return {
-    name: "session",
-    value: cookieValue,
-    serialized: `session=${cookieValue}`,
+    year: part("year"),
+    month: part("month"),
+    day: part("day"),
   };
 }
 
-export function normalizeSession(value: string) {
-  return parseSessionCookie(value)?.serialized ?? null;
+function shanghaiMonth(date = new Date()): string {
+  const { year, month } = shanghaiDateParts(date);
+  return `${year}-${month}`;
+}
+
+function shanghaiDate(date = new Date()): string {
+  const { year, month, day } = shanghaiDateParts(date);
+  return `${year}-${month}-${day}`;
+}
+
+export function normalizeAccessToken(value: string): string | null {
+  let raw = stripWrappingQuotes(value.trim().replace(/^\uFEFF/, "").trim());
+  if (!raw) return null;
+
+  const firstLine = raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\uFEFF/, "").trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return null;
+
+  raw = stripWrappingQuotes(firstLine);
+  raw = raw.replace(/^Bearer\s+/i, "").trim();
+  raw = stripWrappingQuotes(raw).replace(/^\uFEFF/, "").trim();
+  if (!raw || /[\s\u0000-\u001f\u007f]/.test(raw)) return null;
+  if (!/^nap_[A-Za-z0-9_-]{16,256}$/.test(raw)) return null;
+  return raw;
 }
 
 export function normalizeApiUser(value: string) {
   const trimmed = value.trim().replace(/^\uFEFF/, "");
   if (!trimmed) return null;
-  // 常见为纯数字用户 ID；也兼容少量字母数字 ID
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) return null;
-  // 负数/单数字通常表示未登录，社区脚本也这样判断
   if (/^-\d+$/.test(trimmed) || trimmed === "0") return null;
   return trimmed;
 }
 
-export function extractSessionFromLogin(body: unknown) {
-  const record = asRecord(body);
-  const data = asRecord(record?.data);
-  const candidates = [
-    record?.token,
-    record?.session,
-    record?.accessToken,
-    data?.token,
-    data?.session,
-    data?.accessToken,
-    typeof record?.data === "string" ? record.data : null,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === "string") {
-      const session = normalizeSession(candidate);
-      if (session) return session;
-    }
-  }
-  return null;
+export function isAccessTokenScopeFailure(status: number, body: unknown): boolean {
+  if (typeof body === "string" && looksLikeWafBlock(body)) return false;
+  const rawMessage = readRawMessage(body);
+  if (rawMessage && looksLikeWafBlock(rawMessage)) return false;
+  const code = readErrorCode(body);
+  if (status === 403 && ACCESS_TOKEN_SCOPE_CODES.has(code)) return true;
+  const lower = rawMessage.toLowerCase();
+  return [
+    "lacks the required permission",
+    "access_token_scope_denied",
+    "insufficient privileges",
+    "缺少权限",
+    "权限不足",
+  ].some((part) => lower.includes(part));
 }
 
-export function isAuthenticationFailure(status: number, body: unknown) {
+export function isTurnstileFailure(body: unknown): boolean {
+  const lower = readRawMessage(body).toLowerCase();
+  return lower.includes("turnstile") || lower.includes("人机验证");
+}
+
+export function isAuthenticationFailure(status: number, body: unknown): boolean {
+  if (isAccessTokenScopeFailure(status, body)) return false;
   if (status === 401) return true;
-  const message = readMessage(body, "").toLowerCase();
+  const code = readErrorCode(body);
+  if (AUTH_FAILURE_CODES.has(code)) return true;
+  const message = readRawMessage(body).toLowerCase();
   return [
     "未登录",
     "请登录",
     "unauthorized",
     "not logged",
     "session expired",
-    "new-api-user",
+    "invalid access token",
+    "access token has expired",
+    "authentication token",
+    "invalid token",
     "无权进行此操作",
   ].some((part) => message.includes(part));
 }
 
-export function isCheckinSuccessful(body: unknown) {
+export function isAlreadyCheckedIn(body: unknown): boolean {
+  const record = asRecord(body);
+  const messageKey = typeof record?.message_key === "string" ? record.message_key : "";
+  const text = `${readRawMessage(body)} ${messageKey}`.toLowerCase();
+  return ["already checked in", "今日已签到", "已签到"].some((part) => text.includes(part));
+}
+
+export function isCheckinSuccessful(body: unknown): boolean {
   const record = asRecord(body);
   if (record?.success === true) return true;
-  const message = readMessage(body, "").toLowerCase();
-  return ["已签到", "签到成功", "already", "success"].some((part) => message.includes(part));
+  if (isAlreadyCheckedIn(body)) return true;
+  const message = readRawMessage(body).toLowerCase();
+  return ["签到成功", "check-in successful"].some((part) => message.includes(part));
+}
+
+function parseAwardAmount(value: unknown): number | null {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(numeric) || numeric < 0) return null;
+  return numeric / 500_000;
+}
+
+export function parseCheckinStatusPayload(body: unknown): AnyRouterCheckinStatus | null {
+  const record = asRecord(body);
+  if (!record || record.success === false) return null;
+  const data = asRecord(record.data);
+  if (!data || typeof data.enabled !== "boolean") return null;
+
+  if (!data.enabled) {
+    return { enabled: false, checkedInToday: false, todayAwarded: null };
+  }
+
+  const stats = asRecord(data.stats);
+  const checkedInToday = stats?.checked_in_today === true;
+  let todayAwarded: number | null = null;
+  if (checkedInToday && Array.isArray(stats?.records)) {
+    const today = shanghaiDate();
+    const records = stats.records
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => item !== null);
+    let selected = records.find((item) => item.checkin_date === today);
+    if (!selected) {
+      const dated = records.filter(
+        (item) => typeof item.checkin_date === "string" && item.checkin_date.trim().length > 0,
+      );
+      if (dated.length > 0) {
+        dated.sort((a, b) => String(b.checkin_date).localeCompare(String(a.checkin_date)));
+        selected = dated[0];
+      } else {
+        selected = records[0];
+      }
+    }
+    todayAwarded = parseAwardAmount(selected?.quota_awarded);
+  }
+
+  return { enabled: true, checkedInToday, todayAwarded };
+}
+
+export function parseCheckinAwardPayload(body: unknown): number | null {
+  const record = asRecord(body);
+  if (!record || record.success === false) return null;
+  const data = asRecord(record.data);
+  return parseAwardAmount(data?.quota_awarded);
 }
 
 export function parseBalancePayload(body: unknown) {
@@ -269,26 +383,28 @@ async function browserFetch(
   path: string,
   options: {
     method: "GET" | "POST";
-    body?: Record<string, string>;
-    apiUser: string;
+    body?: Record<string, unknown>;
+    accessToken: string;
   },
 ): Promise<BrowserApiResponse> {
   return page.evaluate(
-    async ({ apiPath, method, requestBody, apiUser }) => {
+    async ({ apiPath, method, requestBody, accessToken }) => {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 30_000);
       try {
+        const headers: Record<string, string> = {
+          Accept: "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        };
+        if (requestBody !== undefined) {
+          headers["Content-Type"] = "application/json";
+        }
         const response = await fetch(apiPath, {
           method,
           credentials: "include",
           signal: controller.signal,
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            "X-Requested-With": "XMLHttpRequest",
-            "New-Api-User": apiUser,
-          },
-          body: requestBody ? JSON.stringify(requestBody) : undefined,
+          headers,
+          body: requestBody !== undefined ? JSON.stringify(requestBody) : undefined,
         });
         const text = await response.text();
         let body: unknown = null;
@@ -313,134 +429,166 @@ async function browserFetch(
       apiPath: path,
       method: options.method,
       requestBody: options.body,
-      apiUser: options.apiUser,
+      accessToken: options.accessToken,
     },
   );
 }
 
-function requireCredentials(credentials: AnyRouterCredentials) {
-  const parsed = parseSessionCookie(credentials.session);
-  if (!parsed) {
-    throw new Error("Session 格式无效，请只粘贴 session 的 cookie 值（不要带其它 cookie）");
+function requireAccessToken(credentials: AnyRouterCredentials): string {
+  const accessToken = normalizeAccessToken(credentials.accessToken);
+  if (!accessToken) {
+    throw new Error("访问令牌（PAT）格式无效，请粘贴以 nap_ 开头的访问令牌");
   }
-  const apiUser = normalizeApiUser(credentials.apiUser);
-  if (!apiUser) {
-    throw new Error("New-Api-User 无效，请填写浏览器请求头中的数字用户 ID");
-  }
-  return { session: parsed, apiUser };
+  return accessToken;
 }
 
-/**
- * 注入 session + New-Api-User：
- * 1) 优先 CDP Network.setCookie
- * 2) 再尝试 Playwright addCookies
- * 3) page.route 兜底补齐 Cookie 与 New-Api-User
- */
-async function installCredentials(
-  context: BrowserContext,
-  page: Page,
-  credentials: AnyRouterCredentials,
-) {
-  const { session, apiUser } = requireCredentials(credentials);
-  const target = new URL(BASE_URL);
-  const cookieHeader = session.serialized;
-  const errors: string[] = [];
-  let installed = false;
-
-  try {
-    const client = await context.newCDPSession(page);
-    await client.send("Network.enable");
-    const byUrl = await client.send("Network.setCookie", {
-      name: session.name,
-      value: session.value,
-      url: `${target.origin}/`,
-      path: "/",
-      secure: target.protocol === "https:",
-      httpOnly: true,
-      sameSite: "Lax",
-    });
-    if (byUrl?.success === false) {
-      const byDomain = await client.send("Network.setCookie", {
-        name: session.name,
-        value: session.value,
-        domain: target.hostname,
-        path: "/",
-        secure: target.protocol === "https:",
-        httpOnly: true,
-        sameSite: "Lax",
-      });
-      if (byDomain?.success === false) {
-        errors.push("CDP Network.setCookie 返回 success=false");
-      } else {
-        installed = true;
-      }
-    } else {
-      installed = true;
-    }
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : "CDP 写入失败");
-  }
-
-  if (!installed) {
-    try {
-      await context.addCookies([
-        {
-          name: session.name,
-          value: session.value,
-          url: `${target.origin}/`,
-        },
-      ]);
-      installed = true;
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : "addCookies 失败");
-    }
-  }
-
-  await page.route("**/api/**", async (route) => {
-    const headers = { ...route.request().headers() };
-    const existing = headers.cookie ?? "";
-    if (!/(?:^|;\s*)session=/.test(existing)) {
-      headers.cookie = existing ? `${existing}; ${cookieHeader}` : cookieHeader;
-    }
-    headers["new-api-user"] = apiUser;
-    await route.continue({ headers });
-  });
-
-  if (!installed) {
-    console.warn("[anyrouter] cookie jar 写入失败，已回退到请求拦截注入:", errors.join(" | "));
-  }
-
-  return { session, apiUser };
-}
-
-async function withCredentialsPage<T>(
-  context: BrowserContext,
-  credentials: AnyRouterCredentials,
-  task: (page: Page, apiUser: string) => Promise<T>,
-): Promise<T> {
+async function withPage<T>(context: BrowserContext, task: (page: Page) => Promise<T>): Promise<T> {
   const page = await context.newPage();
   try {
-    const installed = await installCredentials(context, page, credentials);
     await preparePage(page);
-    return await task(page, installed.apiUser);
+    return await task(page);
   } finally {
-    await page.unroute("**/api/**").catch(() => undefined);
     await page.close().catch(() => undefined);
   }
 }
 
-export type AnyRouterCheckinExecution = AnyRouterResult<{
-  before: AnyRouterAccountStats | null;
-  after: AnyRouterAccountStats | null;
-}>;
-
-async function fetchAccountStats(page: Page, apiUser: string) {
-  const response = await browserFetch(page, "/api/user/self", { method: "GET", apiUser });
+async function fetchAccountStats(page: Page, accessToken: string) {
+  const response = await browserFetch(page, "/api/user/self", {
+    method: "GET",
+    accessToken,
+  });
+  const record = asRecord(response.body);
   const stats = parseAccountStatsPayload(response.body);
+  const valid =
+    response.ok &&
+    record?.success !== false &&
+    !isAuthenticationFailure(response.status, response.body) &&
+    !isAccessTokenScopeFailure(response.status, response.body) &&
+    stats.balance !== null;
   return {
     response,
-    stats: response.ok && stats.balance !== null ? stats : null,
-    message: readMessage(response.body, response.text || `Balance returned HTTP ${response.status}`),
+    stats: valid ? stats : null,
+    failureKind: valid
+      ? undefined
+      : classifyAnyRouterFailure(response.status, response.body, response.text),
+    message: readMessage(
+      response.body,
+      response.text || `Balance returned HTTP ${response.status}`,
+      response.status,
+    ),
+  };
+}
+
+async function runCheckinRequests(page: Page, accessToken: string) {
+  const statusResponse = await browserFetch(
+    page,
+    `/api/user/checkin?month=${shanghaiMonth()}`,
+    { method: "GET", accessToken },
+  );
+  if (
+    !statusResponse.ok ||
+    isAuthenticationFailure(statusResponse.status, statusResponse.body) ||
+    isAccessTokenScopeFailure(statusResponse.status, statusResponse.body)
+  ) {
+    return {
+      success: false,
+      status: statusResponse.status,
+      failureKind: classifyAnyRouterFailure(
+        statusResponse.status,
+        statusResponse.body,
+        statusResponse.text,
+      ),
+      message: readMessage(
+        statusResponse.body,
+        statusResponse.text || `Check-in status returned HTTP ${statusResponse.status}`,
+        statusResponse.status,
+      ),
+      awarded: null as number | null,
+      alreadyCheckedIn: false,
+    };
+  }
+
+  const status = parseCheckinStatusPayload(statusResponse.body);
+  if (!status) {
+    return {
+      success: false,
+      status: statusResponse.status,
+      failureKind: classifyAnyRouterFailure(
+        statusResponse.status,
+        statusResponse.body,
+        statusResponse.text,
+      ),
+      message: readMessage(
+        statusResponse.body,
+        statusResponse.text || `Check-in status returned HTTP ${statusResponse.status}`,
+        statusResponse.status,
+      ),
+      awarded: null as number | null,
+      alreadyCheckedIn: false,
+    };
+  }
+  if (!status.enabled) {
+    return {
+      success: false,
+      status: statusResponse.status,
+      failureKind: "disabled" as AnyRouterFailureKind,
+      message: "AnyRouter 未开启签到功能",
+      awarded: null as number | null,
+      alreadyCheckedIn: false,
+    };
+  }
+  if (status.checkedInToday) {
+    return {
+      success: true,
+      status: statusResponse.status,
+      failureKind: undefined,
+      message: "今日已签到",
+      awarded: 0 as number | null,
+      alreadyCheckedIn: true,
+    };
+  }
+
+  const checkin = await browserFetch(page, "/api/user/checkin", {
+    method: "POST",
+    accessToken,
+  });
+  if (isAlreadyCheckedIn(checkin.body)) {
+    return {
+      success: true,
+      status: checkin.status,
+      failureKind: undefined,
+      message: "今日已签到",
+      awarded: 0 as number | null,
+      alreadyCheckedIn: true,
+    };
+  }
+  if (!checkin.ok || !isCheckinSuccessful(checkin.body)) {
+    return {
+      success: false,
+      status: checkin.status,
+      failureKind: classifyAnyRouterFailure(checkin.status, checkin.body, checkin.text),
+      message: readMessage(
+        checkin.body,
+        checkin.text || `Check-in returned HTTP ${checkin.status}`,
+        checkin.status,
+      ),
+      awarded: null as number | null,
+      alreadyCheckedIn: false,
+    };
+  }
+
+  const awarded = parseCheckinAwardPayload(checkin.body);
+  const message =
+    awarded !== null
+      ? `签到成功，获得 $${Number(awarded.toFixed(6))} 额度`
+      : readMessage(checkin.body, checkin.text || "签到成功", checkin.status);
+  return {
+    success: true,
+    status: checkin.status,
+    failureKind: undefined,
+    message,
+    awarded,
+    alreadyCheckedIn: false,
   };
 }
 
@@ -448,36 +596,58 @@ export async function checkinAnyRouterWithStats(
   context: BrowserContext,
   credentials: AnyRouterCredentials,
 ): Promise<AnyRouterCheckinExecution> {
-  return withCredentialsPage(context, credentials, async (page, apiUser) => {
-    const before = await fetchAccountStats(page, apiUser);
-    if (isAuthenticationFailure(before.response.status, before.response.body)) {
+  const accessToken = requireAccessToken(credentials);
+  return withPage(context, async (page) => {
+    const before = await fetchAccountStats(page, accessToken);
+    if (
+      !before.response.ok ||
+      before.stats === null ||
+      isAuthenticationFailure(before.response.status, before.response.body) ||
+      isAccessTokenScopeFailure(before.response.status, before.response.body)
+    ) {
       return {
         success: false,
         status: before.response.status,
+        failureKind: before.failureKind ?? "other",
         message: before.message,
-        data: { before: null, after: null },
+        data: { before: null, after: null, awarded: null },
       };
     }
 
-    const checkin = await browserFetch(page, "/api/user/sign_in", {
-      method: "POST",
-      body: {},
-      apiUser,
-    });
-    const success = checkin.ok && isCheckinSuccessful(checkin.body);
-    const message = readMessage(
-      checkin.body,
-      checkin.text || `Check-in returned HTTP ${checkin.status}`,
-    );
-    let after: AnyRouterAccountStats | null = null;
-    if (success) {
-      after = (await fetchAccountStats(page, apiUser)).stats;
+    const outcome = await runCheckinRequests(page, accessToken);
+    if (outcome.alreadyCheckedIn) {
+      return {
+        success: true,
+        status: outcome.status,
+        message: outcome.message,
+        data: {
+          before: before.stats,
+          after: before.stats,
+          awarded: 0,
+          alreadyCheckedIn: true,
+        },
+      };
     }
+    if (!outcome.success) {
+      return {
+        success: false,
+        status: outcome.status,
+        failureKind: outcome.failureKind,
+        message: outcome.message,
+        data: { before: before.stats, after: null, awarded: null },
+      };
+    }
+
+    const after = (await fetchAccountStats(page, accessToken)).stats;
     return {
-      success,
-      status: checkin.status,
-      message,
-      data: { before: before.stats, after },
+      success: true,
+      status: outcome.status,
+      message: outcome.message,
+      data: {
+        before: before.stats,
+        after,
+        awarded: outcome.awarded,
+      },
     };
   });
 }
@@ -486,16 +656,14 @@ export async function checkinAnyRouter(
   context: BrowserContext,
   credentials: AnyRouterCredentials,
 ): Promise<AnyRouterResult> {
-  return withCredentialsPage(context, credentials, async (page, apiUser) => {
-    const response = await browserFetch(page, "/api/user/sign_in", {
-      method: "POST",
-      body: {},
-      apiUser,
-    });
+  const accessToken = requireAccessToken(credentials);
+  return withPage(context, async (page) => {
+    const outcome = await runCheckinRequests(page, accessToken);
     return {
-      success: response.ok && isCheckinSuccessful(response.body),
-      status: response.status,
-      message: readMessage(response.body, response.text || `Check-in returned HTTP ${response.status}`),
+      success: outcome.success,
+      status: outcome.status,
+      failureKind: outcome.failureKind,
+      message: outcome.message,
     };
   });
 }
@@ -504,10 +672,16 @@ export async function getAnyRouterBalance(
   context: BrowserContext,
   credentials: AnyRouterCredentials,
 ): Promise<AnyRouterResult<AnyRouterAccountStats>> {
-  return withCredentialsPage(context, credentials, async (page, apiUser) => {
-    const result = await fetchAccountStats(page, apiUser);
+  const accessToken = requireAccessToken(credentials);
+  return withPage(context, async (page) => {
+    const result = await fetchAccountStats(page, accessToken);
     if (!result.stats) {
-      return { success: false, status: result.response.status, message: result.message };
+      return {
+        success: false,
+        status: result.response.status,
+        failureKind: result.failureKind ?? "other",
+        message: result.message,
+      };
     }
     return {
       success: true,
@@ -522,22 +696,36 @@ export async function getAnyRouterProfile(
   context: BrowserContext,
   credentials: AnyRouterCredentials,
 ): Promise<AnyRouterResult<AnyRouterProfile>> {
-  return withCredentialsPage(context, credentials, async (page, apiUser) => {
-    const response = await browserFetch(page, "/api/user/self", { method: "GET", apiUser });
+  const accessToken = requireAccessToken(credentials);
+  return withPage(context, async (page) => {
+    const response = await browserFetch(page, "/api/user/self", {
+      method: "GET",
+      accessToken,
+    });
     const profile = parseProfilePayload(response.body);
-    const message = readMessage(response.body, response.text || `Profile returned HTTP ${response.status}`);
+    const message = readMessage(
+      response.body,
+      response.text || `Profile returned HTTP ${response.status}`,
+      response.status,
+    );
 
-    if (!response.ok || isAuthenticationFailure(response.status, response.body)) {
+    if (
+      !response.ok ||
+      isAuthenticationFailure(response.status, response.body) ||
+      isAccessTokenScopeFailure(response.status, response.body)
+    ) {
       return {
         success: false,
         status: response.status,
-        message: message || "Session / New-Api-User 无效或已过期，请重新从浏览器复制",
+        failureKind: classifyAnyRouterFailure(response.status, response.body, response.text),
+        message: message || "访问令牌（PAT）无效或已过期，请在 AnyRouter 控制台重新生成",
       };
     }
     if (!profile) {
       return {
         success: false,
         status: response.status,
+        failureKind: classifyAnyRouterFailure(response.status, response.body, response.text),
         message: message || "无法从 AnyRouter 响应中解析用户信息",
       };
     }
@@ -545,10 +733,7 @@ export async function getAnyRouterProfile(
       success: true,
       status: response.status,
       message,
-      data: {
-        ...profile,
-        apiUser: profile.apiUser ?? apiUser,
-      },
+      data: profile,
     };
   });
 }

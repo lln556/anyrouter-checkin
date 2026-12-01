@@ -9,8 +9,12 @@ import {
 
 test("risk-control detection only matches explicit block responses", () => {
   assert.equal(isRiskControlFailure(403, "Forbidden"), true);
+  assert.equal(isRiskControlFailure(403, "Forbidden", "risk_control"), true);
   assert.equal(isRiskControlFailure(200, "http_ratelimit"), true);
-  assert.equal(isRiskControlFailure(401, "Session expired"), false);
+  assert.equal(isRiskControlFailure(401, "Invalid access token"), false);
+  assert.equal(isRiskControlFailure(403, "Any message", "scope"), false);
+  assert.equal(isRiskControlFailure(403, "Any message", "auth"), false);
+  assert.equal(isRiskControlFailure(403, "Any message", "turnstile"), false);
   assert.equal(isRiskControlFailure(0, "network timeout"), false);
 });
 
@@ -26,7 +30,11 @@ test("retry detection includes recognized transient transport errors", () => {
   assert.equal(isRetryableCheckinFailure(503, "Service Unavailable"), true);
   assert.equal(isRetryableCheckinFailure(504, "Gateway Timeout"), true);
   assert.equal(isRetryableCheckinFailure(500, "Internal Server Error"), false);
-  assert.equal(isRetryableCheckinFailure(401, "Session expired"), false);
+  assert.equal(isRetryableCheckinFailure(401, "Invalid access token", "auth"), false);
+  assert.equal(isRetryableCheckinFailure(403, "Forbidden", "scope"), false);
+  assert.equal(isRetryableCheckinFailure(403, "User banned", "auth"), false);
+  assert.equal(isRetryableCheckinFailure(400, "Turnstile token is empty", "turnstile"), false);
+  assert.equal(isRetryableCheckinFailure(200, "Check-in feature is not enabled", "disabled"), false);
   assert.equal(isRetryableCheckinFailure(200, "签到次数已用完"), false);
 });
 
@@ -123,23 +131,41 @@ test("switches nodes after a transient gateway failure", async () => {
   ]);
 });
 
-test("does not rotate for authentication failures", async () => {
+test("does not rotate for authentication or PAT scope failures", async () => {
   let switches = 0;
-  const result = await runCheckinWithRetry({
+  const authResult = await runCheckinWithRetry({
     maxRetries: 3,
     getMetadata: async () => ({ nodeName: "node-a", nodeType: "ss" }),
     attempt: async () => ({
       value: "expired",
       success: false,
       statusCode: 401,
-      message: "Session expired",
+      message: "Invalid access token",
       outboundIp: null,
     }),
     switchNode: async () => { switches += 1; },
     recordAttempt: () => undefined,
     wait: async () => undefined,
   });
-  assert.equal(result.attempts.length, 1);
+  assert.equal(authResult.attempts.length, 1);
+  assert.equal(switches, 0);
+
+  const scopeResult = await runCheckinWithRetry({
+    maxRetries: 3,
+    getMetadata: async () => ({ nodeName: "node-a", nodeType: "ss" }),
+    attempt: async () => ({
+      value: "scope-denied",
+      success: false,
+      statusCode: 403,
+      message: "Access token lacks the required permission: wallet:write",
+      failureKind: "scope",
+      outboundIp: null,
+    }),
+    switchNode: async () => { switches += 1; },
+    recordAttempt: () => undefined,
+    wait: async () => undefined,
+  });
+  assert.equal(scopeResult.attempts.length, 1);
   assert.equal(switches, 0);
 });
 

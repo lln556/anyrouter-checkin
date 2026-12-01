@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { toAccountView } from "@/lib/account-view";
 import { apiError, validationError } from "@/lib/api";
-import { getAnyRouterProfile, normalizeApiUser, normalizeSession } from "@/lib/anyrouter";
+import { getAnyRouterProfile, normalizeAccessToken, normalizeApiUser } from "@/lib/anyrouter";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getAccountCheckinSummaries } from "@/lib/checkin-summary";
 import { db } from "@/lib/db";
@@ -17,12 +17,17 @@ import { now } from "@/lib/utils";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const accountSchema = z.object({
-  // 可选备注名；不填则从 AnyRouter 资料接口解析
-  name: z.string().trim().max(128).optional(),
-  session: z.string().trim().min(8, "请粘贴 Session cookie").max(4096),
-  apiUser: z.string().trim().min(1, "请填写 New-Api-User").max(64),
-});
+const accountSchema = z
+  .object({
+    name: z.string().trim().max(128).optional(),
+    accessToken: z.string().trim().min(1).max(4096).optional(),
+    session: z.string().trim().min(1).max(4096).optional(),
+    apiUser: z.string().trim().max(64).optional(),
+  })
+  .refine(
+    (value) => Boolean(value.accessToken || value.session),
+    "请粘贴以 nap_ 开头的访问令牌",
+  );
 
 export async function GET(request: NextRequest) {
   const user = await getAuthenticatedUser(request);
@@ -51,23 +56,18 @@ export async function POST(request: NextRequest) {
   const parsed = accountSchema.safeParse(body);
   if (!parsed.success) return validationError(parsed.error);
 
-  const normalizedSession = normalizeSession(parsed.data.session);
-  if (!normalizedSession) {
-    return apiError("Session 格式无效，请粘贴 session cookie 值或 session=... 字符串");
+  const rawToken = parsed.data.accessToken ?? parsed.data.session ?? "";
+  const accessToken = normalizeAccessToken(rawToken);
+  if (!accessToken) {
+    return apiError("访问令牌格式无效，请粘贴以 nap_ 开头的 AnyRouter 访问令牌");
   }
-  const normalizedApiUser = normalizeApiUser(parsed.data.apiUser);
-  if (!normalizedApiUser) {
-    return apiError("New-Api-User 无效，请填写浏览器请求头中的数字用户 ID");
-  }
+  const fallbackApiUser = normalizeApiUser(parsed.data.apiUser ?? "");
 
   const context = await createBrowserContext();
   try {
-    const profile = await getAnyRouterProfile(context, {
-      session: normalizedSession,
-      apiUser: normalizedApiUser,
-    });
+    const profile = await getAnyRouterProfile(context, { accessToken });
     if (!profile.success || !profile.data) {
-      return apiError(`Session 验证失败：${profile.message}`, 422);
+      return apiError(`访问令牌验证失败：${profile.message}`, 422);
     }
 
     const displayName = parsed.data.name?.trim() || profile.data.username;
@@ -84,8 +84,8 @@ export async function POST(request: NextRequest) {
       .values({
         userId: user.userId,
         anyrouterUsername: displayName,
-        sessionCookie: encrypt(normalizedSession),
-        apiUser: profile.data.apiUser ?? normalizedApiUser,
+        sessionCookie: encrypt(accessToken),
+        apiUser: profile.data.apiUser ?? fallbackApiUser ?? "0",
         sessionRefreshedAt: timestamp,
         balance: profile.data.balance,
         usedQuota: profile.data.usedQuota,

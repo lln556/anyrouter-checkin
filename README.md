@@ -15,9 +15,10 @@ npm run db:init
 npm run dev
 ```
 
-访问 `http://localhost:3000` 注册平台账号。添加 AnyRouter 账号时粘贴浏览器中的
-`session` cookie（多数 OAuth 账号没有密码）；Session 使用 AES-256-GCM 加密后写入
-SQLite，平台登录使用 7 天有效的 HttpOnly JWT Cookie。
+访问 `http://localhost:3000` 注册平台账号。添加 AnyRouter 账号时粘贴在 AnyRouter 控制台
+「安全 → 访问令牌（Access tokens）」生成的 `nap_` 访问令牌（PAT，需勾选 `profile:read`、
+`wallet:read`、`wallet:write`）；访问令牌使用 AES-256-GCM 加密后写入 SQLite，平台登录使用
+7 天有效的 HttpOnly JWT Cookie。
 
 管理员账号由 `.env` 中的 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD` 启动时创建或更新。
 修改 `ADMIN_PASSWORD` 后重启服务，会刷新数据库中的管理员密码哈希。
@@ -81,5 +82,5 @@ npm run db:init
 ```
 
 交付前建议运行 TypeScript、ESLint、单元测试、Next.js production build，并在桌面/移动端
-检查关键页面；Docker 镜像构建请在目标部署环境验证。AnyRouter Session 验证与签到仍需在有
-真实 cookie 和可用代理的环境中联调。
+检查关键页面；Docker 镜像构建请在目标部署环境验证。AnyRouter 访问令牌验证与签到仍需在有
+真实 `nap_` 令牌和可用代理的环境中联调。

@@ -8,7 +8,7 @@ import { now } from "./utils";
 import {
   checkinAnyRouterWithStats,
   getAnyRouterBalance,
-  isAuthenticationFailure,
+  normalizeAccessToken,
   type AnyRouterCredentials,
 } from "./anyrouter";
 import { createBrowserContext } from "./playwright-browser";
@@ -42,20 +42,18 @@ export type BalanceServiceResult = {
 
 const runningAccounts = new Set<number>();
 
-const SESSION_EXPIRED_HINT =
-  "Session / New-Api-User 无效或已过期，请到账号页更新凭证";
+const ACCESS_TOKEN_INVALID_HINT =
+  "访问令牌（PAT）无效、已过期或仍为旧版 Session，请到账号页更新为 nap_ 开头的访问令牌";
 
 function getCredentials(account: Account): AnyRouterCredentials {
   if (!account.sessionCookie) {
-    throw new Error(SESSION_EXPIRED_HINT);
+    throw new Error(ACCESS_TOKEN_INVALID_HINT);
   }
-  if (!account.apiUser || account.apiUser === "0") {
-    throw new Error("缺少 New-Api-User，请到账号页补全后重试");
+  const accessToken = normalizeAccessToken(decrypt(account.sessionCookie));
+  if (!accessToken) {
+    throw new Error(ACCESS_TOKEN_INVALID_HINT);
   }
-  return {
-    session: decrypt(account.sessionCookie),
-    apiUser: account.apiUser,
-  };
+  return { accessToken };
 }
 
 export async function checkinAccount(
@@ -129,12 +127,12 @@ async function executeAttempt(
   try {
     const outboundIp = captureIp ? await getOutboundIp(context) : null;
     const checkin = await checkinAnyRouterWithStats(context, credentials);
-    if (isAuthenticationFailure(checkin.status, { message: checkin.message })) {
+    if (checkin.failureKind === "auth") {
       const result = {
         accountId: account.id,
         username: account.anyrouterUsername,
         success: false,
-        message: SESSION_EXPIRED_HINT,
+        message: ACCESS_TOKEN_INVALID_HINT,
         balance: account.balance,
         usedQuota: account.usedQuota,
         income: null,
@@ -144,19 +142,24 @@ async function executeAttempt(
         success: false,
         statusCode: checkin.status,
         message: result.message,
+        failureKind: "auth",
         outboundIp,
       };
     }
 
     const balance = checkin.data?.after?.balance ?? account.balance;
     const usedQuota = checkin.data?.after?.usedQuota ?? account.usedQuota;
-    const income = checkin.success && checkin.data?.before && checkin.data.after
-      ? computeCheckinIncome(
-          checkin.data.before.balance,
-          checkin.data.before.usedQuota,
-          checkin.data.after.balance,
-          checkin.data.after.usedQuota,
-        )
+    const income = checkin.success
+      ? checkin.data?.awarded !== null && checkin.data?.awarded !== undefined
+        ? Number(Math.max(0, checkin.data.awarded).toFixed(6))
+        : checkin.data?.before && checkin.data.after
+          ? computeCheckinIncome(
+              checkin.data.before.balance,
+              checkin.data.before.usedQuota,
+              checkin.data.after.balance,
+              checkin.data.after.usedQuota,
+            )
+          : null
       : null;
     const result = {
       accountId: account.id,
@@ -172,6 +175,7 @@ async function executeAttempt(
       success: result.success,
       statusCode: checkin.status,
       message: result.message,
+      failureKind: checkin.failureKind,
       outboundIp,
     };
   } catch (error) {
@@ -211,7 +215,7 @@ async function executeCheckinOperation(
       accountId: account.id,
       username: account.anyrouterUsername,
       success: false,
-      message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
+      message: error instanceof Error ? error.message : ACCESS_TOKEN_INVALID_HINT,
       balance: account.balance,
       usedQuota: account.usedQuota,
       income: null,
@@ -401,18 +405,18 @@ export async function refreshAccountBalance(
       return {
         accountId: account.id,
         success: false,
-        message: error instanceof Error ? error.message : SESSION_EXPIRED_HINT,
+        message: error instanceof Error ? error.message : ACCESS_TOKEN_INVALID_HINT,
         balance: account.balance,
         usedQuota: account.usedQuota,
       };
     }
 
     const result = await getAnyRouterBalance(context, credentials);
-    if (isAuthenticationFailure(result.status, { message: result.message })) {
+    if (result.failureKind === "auth") {
       return {
         accountId: account.id,
         success: false,
-        message: SESSION_EXPIRED_HINT,
+        message: ACCESS_TOKEN_INVALID_HINT,
         balance: account.balance,
         usedQuota: account.usedQuota,
       };

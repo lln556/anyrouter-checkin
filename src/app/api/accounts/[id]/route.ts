@@ -5,12 +5,12 @@ import { z } from "zod";
 
 import { toAccountView } from "@/lib/account-view";
 import { apiError, validationError } from "@/lib/api";
-import { getAnyRouterProfile, normalizeApiUser, normalizeSession } from "@/lib/anyrouter";
+import { getAnyRouterProfile, normalizeAccessToken } from "@/lib/anyrouter";
 import { getAuthenticatedUser } from "@/lib/auth";
 import { getOwnedAccount } from "@/lib/checkin-service";
 import { db } from "@/lib/db";
 import { accounts } from "@/lib/db/schema";
-import { decrypt, encrypt } from "@/lib/encryption";
+import { encrypt } from "@/lib/encryption";
 import { createBrowserContext } from "@/lib/playwright-browser";
 import { now } from "@/lib/utils";
 
@@ -20,15 +20,15 @@ const updateSchema = z
   .object({
     isActive: z.boolean().optional(),
     name: z.string().trim().min(1).max(128).optional(),
-    session: z.string().trim().min(8).max(4096).optional(),
-    apiUser: z.string().trim().min(1).max(64).optional(),
+    accessToken: z.string().trim().min(1).max(4096).optional(),
+    session: z.string().trim().min(1).max(4096).optional(),
   })
   .refine(
     (value) =>
       value.isActive !== undefined ||
       value.name !== undefined ||
-      value.session !== undefined ||
-      value.apiUser !== undefined,
+      value.accessToken !== undefined ||
+      value.session !== undefined,
     "没有可更新的字段",
   );
 
@@ -60,41 +60,23 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
   if (parsed.data.isActive !== undefined) updates.isActive = parsed.data.isActive;
   if (parsed.data.name !== undefined) updates.anyrouterUsername = parsed.data.name;
 
-  const shouldValidateCredentials =
-    parsed.data.session !== undefined || parsed.data.apiUser !== undefined;
+  const incomingToken = parsed.data.accessToken ?? parsed.data.session;
 
-  if (shouldValidateCredentials) {
-    let sessionValue: string;
-    if (parsed.data.session !== undefined) {
-      const normalizedSession = normalizeSession(parsed.data.session);
-      if (!normalizedSession) {
-        return apiError("Session 格式无效，请粘贴 session cookie 值或 session=... 字符串");
-      }
-      sessionValue = normalizedSession;
-    } else {
-      sessionValue = decrypt(account.sessionCookie);
-    }
-
-    const apiUserInput = parsed.data.apiUser ?? account.apiUser;
-    const normalizedApiUser = normalizeApiUser(apiUserInput);
-    if (!normalizedApiUser) {
-      return apiError("New-Api-User 无效，请填写浏览器请求头中的数字用户 ID");
+  if (incomingToken !== undefined) {
+    const accessToken = normalizeAccessToken(incomingToken);
+    if (!accessToken) {
+      return apiError("访问令牌格式无效，请粘贴以 nap_ 开头的 AnyRouter 访问令牌");
     }
 
     const context = await createBrowserContext();
     try {
-      const profile = await getAnyRouterProfile(context, {
-        session: sessionValue,
-        apiUser: normalizedApiUser,
-      });
+      const profile = await getAnyRouterProfile(context, { accessToken });
       if (!profile.success || !profile.data) {
-        return apiError(`凭证验证失败：${profile.message}`, 422);
+        return apiError(`访问令牌验证失败：${profile.message}`, 422);
       }
-      if (parsed.data.session !== undefined) {
-        updates.sessionCookie = encrypt(sessionValue);
-        updates.sessionRefreshedAt = now();
-      }
-      updates.apiUser = profile.data.apiUser ?? normalizedApiUser;
+      updates.sessionCookie = encrypt(accessToken);
+      updates.sessionRefreshedAt = now();
+      updates.apiUser = profile.data.apiUser ?? (account.apiUser || "0");
       if (profile.data.balance !== null) updates.balance = profile.data.balance;
       if (profile.data.usedQuota !== null) updates.usedQuota = profile.data.usedQuota;
       if (!parsed.data.name) {
@@ -109,11 +91,13 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
     const duplicate = db
       .select({ id: accounts.id })
       .from(accounts)
-      .where(and(
-        eq(accounts.userId, user.userId),
-        eq(accounts.anyrouterUsername, updates.anyrouterUsername),
-        ne(accounts.id, id),
-      ))
+      .where(
+        and(
+          eq(accounts.userId, user.userId),
+          eq(accounts.anyrouterUsername, updates.anyrouterUsername),
+          ne(accounts.id, id),
+        ),
+      )
       .get();
     if (duplicate) return apiError("该账号备注名已存在，请换一个名称", 409);
   }

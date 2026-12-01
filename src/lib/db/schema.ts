@@ -25,10 +25,8 @@ export const accounts = sqliteTable(
     userId: integer("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    // 展示名，便于区分多账号；鉴权依赖 session + New-Api-User
     anyrouterUsername: text("anyrouter_username").notNull(),
     sessionCookie: text("session_cookie").notNull(),
-    // AnyRouter / NewAPI 请求头 New-Api-User，通常是用户数字 ID
     apiUser: text("api_user").notNull(),
     sessionRefreshedAt: text("session_refreshed_at"),
     balance: real("balance"),
