@@ -99,12 +99,27 @@ export type PlatformAccountView = {
   createdAt: string;
 };
 
+export type DailyRetryPolicyView = {
+  enabled: boolean;
+  minMinutes: number;
+  maxMinutes: number;
+};
+
+export type DailyRetryStateView = {
+  status: "idle" | "scheduled" | "running";
+  day: string | null;
+  nextRetryAt: string | null;
+  delayMinutes: number | null;
+  pendingAccountCount: number;
+};
+
 export type CheckinScheduleView =
   | {
       mode: "daily";
       time: string;
       timezone: string;
       cronExpression: string;
+      dailyRetry: DailyRetryPolicyView;
       source: "database" | "default";
     }
   | {
@@ -112,6 +127,7 @@ export type CheckinScheduleView =
       intervalHours: number;
       timezone: string;
       cronExpression: string;
+      dailyRetry: DailyRetryPolicyView;
       source: "database" | "default";
     };
 
@@ -142,6 +158,7 @@ export type DashboardSnapshotView = {
     totalUsedQuota: number;
   };
   todayRan: boolean;
+  nextRetryAt?: string | null;
   recentLogs: CheckinLogView[];
   schedule: CheckinScheduleView;
 };

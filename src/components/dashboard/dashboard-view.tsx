@@ -82,7 +82,13 @@ export function DashboardView() {
           </div>
           <div className="sm:text-right">
             <p className="text-xs text-white/55">任务状态</p>
-            <p className="mt-1 text-sm font-semibold text-[#7ee6c2]">{snapshot?.todayRan ? "今日有记录" : "等待执行"}</p>
+            <p className="mt-1 text-sm font-semibold text-[#7ee6c2]">
+              {snapshot?.nextRetryAt
+                ? `等待重试 · ${formatDateTime(snapshot.nextRetryAt)}`
+                : snapshot?.todayRan
+                  ? "今日有记录"
+                  : "等待执行"}
+            </p>
           </div>
         </div>
       </section>
