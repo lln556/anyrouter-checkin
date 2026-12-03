@@ -6,6 +6,13 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 const LEGACY_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+const SHANGHAI_DAY_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: "Asia/Shanghai",
+});
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 返回带时区的 UTC 时间，避免 SQLite 无时区字符串被浏览器误判。 */
 export function now(): string {
@@ -49,4 +56,15 @@ export function formatLocalTime(d: Date): string {
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((item) => item.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}:${part("second")}`;
+}
+
+export function shanghaiDayKey(value: Date | string): string {
+  const date = typeof value === "string" ? parseUtcTimestamp(value) : value;
+  return SHANGHAI_DAY_FORMATTER.format(date);
+}
+
+export function shanghaiDayBounds(date: Date): { day: string; start: Date; end: Date } {
+  const day = shanghaiDayKey(date);
+  const start = new Date(`${day}T00:00:00+08:00`);
+  return { day, start, end: new Date(start.getTime() + DAY_MS) };
 }

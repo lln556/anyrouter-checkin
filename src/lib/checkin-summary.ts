@@ -2,7 +2,12 @@ import { desc, inArray } from "drizzle-orm";
 
 import { db } from "./db";
 import { checkinLogs } from "./db/schema";
-import { normalizeUtcTimestamp, parseUtcTimestamp } from "./utils";
+import {
+  normalizeUtcTimestamp,
+  parseUtcTimestamp,
+  shanghaiDayBounds,
+  shanghaiDayKey,
+} from "./utils";
 
 type Database = typeof db;
 
@@ -37,18 +42,6 @@ type LogRow = {
   createdAt: string;
 };
 
-function shanghaiDayBounds(now: Date) {
-  const day = new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: "Asia/Shanghai",
-  }).format(now);
-  const start = new Date(`${day}T00:00:00+08:00`);
-  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
-  return { start, end };
-}
-
 function isWithinTodayInShanghai(createdAt: string, start: Date, end: Date) {
   const value = parseUtcTimestamp(createdAt);
   return value >= start && value < end;
@@ -61,15 +54,6 @@ function normalizeSources(sources: Array<number | AccountSummarySource>) {
     if (!unique.has(normalized.id)) unique.set(normalized.id, normalized);
   }
   return Array.from(unique.values());
-}
-
-function shanghaiDayKey(value: Date | string) {
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: "Asia/Shanghai",
-  }).format(typeof value === "string" ? parseUtcTimestamp(value) : value);
 }
 
 function roundMoney(value: number) {
