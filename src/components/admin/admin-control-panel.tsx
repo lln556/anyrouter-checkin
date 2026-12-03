@@ -1,17 +1,26 @@
 "use client";
 
 import { Clock, LoaderCircle, Network, UserCheck, UserX } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { apiFetch } from "@/lib/client-api";
-import type { CheckinScheduleView, PendingUserView, ProxySettingView } from "@/lib/client-types";
+import type {
+  CheckinScheduleView,
+  DailyRetryStateView,
+  PendingUserView,
+  ProxySettingView,
+} from "@/lib/client-types";
 import { formatDateTime } from "@/lib/format";
 import { MihomoSettingsPanel } from "./mihomo-settings-panel";
 
 type ProxyResponse = { setting: ProxySettingView };
-type ScheduleResponse = { setting: CheckinScheduleView };
+type ScheduleResponse = {
+  setting: CheckinScheduleView;
+  retryState?: DailyRetryStateView;
+};
 type PendingUsersResponse = { users: PendingUserView[] };
 const SCHEDULE_UPDATED_EVENT = "checkin-schedule-updated";
 
@@ -29,12 +38,29 @@ export function AdminControlPanel() {
   const [scheduleMode, setScheduleMode] = useState<"daily" | "interval">("daily");
   const [dailyTime, setDailyTime] = useState("00:05");
   const [intervalHours, setIntervalHours] = useState(6);
+  const [retryEnabled, setRetryEnabled] = useState(true);
+  const [retryMinMinutes, setRetryMinMinutes] = useState("30");
+  const [retryMaxMinutes, setRetryMaxMinutes] = useState("120");
+  const [retryRangeInvalid, setRetryRangeInvalid] = useState(false);
+  const [retryState, setRetryState] = useState<DailyRetryStateView | null>(null);
   const [users, setUsers] = useState<PendingUserView[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
 
-  async function load() {
+  const applyScheduleResponse = useCallback((scheduleData: ScheduleResponse) => {
+    setSchedule(scheduleData.setting);
+    setScheduleMode(scheduleData.setting.mode);
+    if (scheduleData.setting.mode === "daily") setDailyTime(scheduleData.setting.time);
+    if (scheduleData.setting.mode === "interval") setIntervalHours(scheduleData.setting.intervalHours);
+    setRetryEnabled(scheduleData.setting.dailyRetry.enabled);
+    setRetryMinMinutes(String(scheduleData.setting.dailyRetry.minMinutes));
+    setRetryMaxMinutes(String(scheduleData.setting.dailyRetry.maxMinutes));
+    setRetryRangeInvalid(false);
+    setRetryState(scheduleData.retryState ?? null);
+  }, []);
+
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [proxyData, scheduleData, usersData] = await Promise.all([
@@ -44,10 +70,7 @@ export function AdminControlPanel() {
       ]);
       setProxy(proxyData.setting);
       setProxyUrl(proxyData.setting.configuredProxyUrl ?? "");
-      setSchedule(scheduleData.setting);
-      setScheduleMode(scheduleData.setting.mode);
-      if (scheduleData.setting.mode === "daily") setDailyTime(scheduleData.setting.time);
-      if (scheduleData.setting.mode === "interval") setIntervalHours(scheduleData.setting.intervalHours);
+      applyScheduleResponse(scheduleData);
       setUsers(usersData.users);
       setMessage("");
     } catch (error) {
@@ -55,11 +78,11 @@ export function AdminControlPanel() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [applyScheduleResponse]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   async function saveProxy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,20 +104,38 @@ export function AdminControlPanel() {
 
   async function saveSchedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const fallbackMin = schedule?.dailyRetry.minMinutes ?? 30;
+    const fallbackMax = schedule?.dailyRetry.maxMinutes ?? 120;
+    const minMinutes = retryEnabled ? Number(retryMinMinutes) : fallbackMin;
+    const maxMinutes = retryEnabled ? Number(retryMaxMinutes) : fallbackMax;
+
+    if (
+      retryEnabled &&
+      (!Number.isInteger(minMinutes) ||
+        !Number.isInteger(maxMinutes) ||
+        minMinutes < 1 ||
+        maxMinutes > 720 ||
+        minMinutes > maxMinutes)
+    ) {
+      setRetryRangeInvalid(true);
+      setMessage("定时任务重试等待范围无效，需在 1 到 720 分钟之间且最小值不大于最大值");
+      document.getElementById("daily-retry-min")?.focus();
+      return;
+    }
+
+    setRetryRangeInvalid(false);
     setBusy("schedule");
     try {
+      const dailyRetry = { enabled: retryEnabled, minMinutes, maxMinutes };
       const data = await apiFetch<ScheduleResponse>("/api/admin/settings/schedule", {
         method: "PUT",
         body: JSON.stringify(
           scheduleMode === "daily"
-            ? { mode: "daily", time: dailyTime }
-            : { mode: "interval", intervalHours },
+            ? { mode: "daily", time: dailyTime, dailyRetry }
+            : { mode: "interval", intervalHours, dailyRetry },
         ),
       });
-      setSchedule(data.setting);
-      setScheduleMode(data.setting.mode);
-      if (data.setting.mode === "daily") setDailyTime(data.setting.time);
-      if (data.setting.mode === "interval") setIntervalHours(data.setting.intervalHours);
+      applyScheduleResponse(data);
       window.dispatchEvent(new Event(SCHEDULE_UPDATED_EVENT));
       setMessage("签到定时任务已保存，并已重新加载运行时计划。");
     } catch (error) {
@@ -217,6 +258,82 @@ export function AdminControlPanel() {
               </select>
             </label>
           )}
+          <div className="space-y-3 rounded-md border bg-muted/25 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="daily-retry-enabled" className="cursor-pointer text-xs font-semibold">
+                未成功时自动重试
+              </label>
+              <Switch
+                id="daily-retry-enabled"
+                checked={retryEnabled}
+                disabled={loading || busy === "schedule"}
+                onCheckedChange={(checked) => {
+                  setRetryEnabled(checked);
+                  if (!checked) setRetryRangeInvalid(false);
+                }}
+              />
+            </div>
+            <p id="daily-retry-help" className="text-[11px] leading-4 text-muted-foreground">
+              当日有启用账号未签到成功时，按设定的分钟范围随机等待并仅重试未成功账号，直到全部成功或当日结束。
+            </p>
+            {retryEnabled && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="daily-retry-min" className="block text-xs text-muted-foreground">
+                    最小等待（分钟）
+                  </label>
+                  <Input
+                    id="daily-retry-min"
+                    name="retryMinMinutes"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={720}
+                    step={1}
+                    required
+                    aria-describedby="daily-retry-help"
+                    aria-invalid={retryRangeInvalid || undefined}
+                    value={retryMinMinutes}
+                    onChange={(event) => {
+                      setRetryMinMinutes(event.target.value);
+                      setRetryRangeInvalid(false);
+                    }}
+                    disabled={loading || busy === "schedule"}
+                    className="font-data mt-1"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="daily-retry-max" className="block text-xs text-muted-foreground">
+                    最大等待（分钟）
+                  </label>
+                  <Input
+                    id="daily-retry-max"
+                    name="retryMaxMinutes"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={720}
+                    step={1}
+                    required
+                    aria-describedby="daily-retry-help"
+                    aria-invalid={retryRangeInvalid || undefined}
+                    value={retryMaxMinutes}
+                    onChange={(event) => {
+                      setRetryMaxMinutes(event.target.value);
+                      setRetryRangeInvalid(false);
+                    }}
+                    disabled={loading || busy === "schedule"}
+                    className="font-data mt-1"
+                  />
+                </div>
+              </div>
+            )}
+            {retryState?.status === "scheduled" && retryState.nextRetryAt && (
+              <p className="font-data text-xs text-muted-foreground">
+                下次重试：{formatDateTime(retryState.nextRetryAt)}（待重试 {retryState.pendingAccountCount} 个）
+              </p>
+            )}
+          </div>
           <div className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
             <span className="font-data break-all">
               当前：{schedule?.cronExpression ?? "加载中"} · {schedule?.source === "database" ? "后台设置" : "默认"}
@@ -272,7 +389,11 @@ export function AdminControlPanel() {
             ))}
           </div>
         )}
-        {message && <p className="mt-3 rounded-sm bg-muted px-3 py-2 text-xs text-muted-foreground">{message}</p>}
+        {message && (
+          <p role="status" className="mt-3 rounded-sm bg-muted px-3 py-2 text-xs text-muted-foreground">
+            {message}
+          </p>
+        )}
       </section>
     </div>
     </>

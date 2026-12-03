@@ -39,7 +39,7 @@ openssl rand -base64 24
 
 数据库持久化到 `./data/anyrouter.db`。默认通过 `host.docker.internal:7897` 访问宿主机代理，如代理端口不同请修改 `PROXY_URL`。Compose 同时启动仅在容器网络开放的 Mihomo sidecar，管理员可在「平台账号」中保存加密订阅链接并配置风控重试次数；未启用 Mihomo 时继续使用 `PROXY_URL`。容器内置 Playwright Chromium，不包含桌面浏览器或操作系统内核。
 
-内置调度器默认按 `Asia/Shanghai` 时区每天 `00:05` 执行。管理员可在「平台账号」页改为每日固定时间或自然间隔执行（例如每 6 小时在 00:00、06:00、12:00、18:00 执行），后台设置会覆盖 `.env` 中的 `CRON_SCHEDULE`。也可携带 `Authorization: Bearer <CRON_API_KEY>` 调用 `POST /api/cron/checkin` 手动触发全局签到。
+内置调度器默认按 `Asia/Shanghai` 时区每天 `00:05` 执行；若当日仍有启用账号未签到成功，默认会在 30 到 120 分钟内随机等待并仅重试未成功账号，直到全部成功或当日结束（可在「平台账号」页关闭或调整等待范围）。管理员可在「平台账号」页改为每日固定时间或自然间隔执行（例如每 6 小时在 00:00、06:00、12:00、18:00 执行），后台设置会覆盖 `.env` 中的 `CRON_SCHEDULE`。也可携带 `Authorization: Bearer <CRON_API_KEY>` 调用 `POST /api/cron/checkin` 手动触发全局签到。
 
 运维脚本：
 

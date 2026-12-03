@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createDailyRetryCoordinator } from "../src/lib/checkin-daily-retry";
 import { createCheckinNotifications } from "../src/lib/checkin-notifications";
-import { createScheduledCheckinRunner } from "../src/lib/cron";
 import type { CheckinServiceResult } from "../src/lib/checkin-service";
 import type { Account } from "../src/lib/db/schema";
 import type { NotificationDispatchSummary } from "../src/lib/notification-service";
@@ -82,27 +82,72 @@ test("notification rejection is contained and never changes a check-in result", 
   });
 });
 
+test("onAfterCheckin runs after manual check-ins and contains rejections", async () => {
+  let hookCalls = 0;
+  const wrapper = createCheckinNotifications({
+    checkinAccount: async () => failedResult,
+    checkinAccountsForUser: async () => [failedResult],
+    notifySingle: async () => summary,
+    notifyUserBatch: async () => summary,
+    onAfterCheckin: async () => {
+      hookCalls += 1;
+      throw new Error("retry reconcile failure");
+    },
+  });
+
+  assert.deepEqual(await wrapper.single(account), {
+    result: failedResult,
+    notification: ownerDelivery,
+  });
+  assert.deepEqual(await wrapper.userBatch(3), {
+    results: [failedResult],
+    notification: ownerDelivery,
+  });
+  assert.equal(hookCalls, 2);
+});
+
+const disabledRetryPolicy = { enabled: false, minMinutes: 30, maxMinutes: 120 };
+
 test("scheduled runner skips duplicate triggers without check-in or notification", async () => {
   const calls: string[] = [];
-  const state = { running: true };
-  const run = createScheduledCheckinRunner({
-    checkinAll: async () => { calls.push("checkin"); return [failedResult]; },
+  let releaseFirst!: () => void;
+  const coordinator = createDailyRetryCoordinator({
+    getPolicy: () => disabledRetryPolicy,
+    hasPrimaryWindowPassedToday: () => false,
+    listPendingAccountIdsToday: () => [],
+    hasFailedCheckinToday: () => false,
+    checkinAll: async () => {
+      calls.push("checkin");
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      return [failedResult];
+    },
+    checkinAccountIds: async () => [],
     notify: async () => { calls.push("notify"); },
     clock: () => new Date("2026-07-14T08:00:00.000Z"),
     logger: { log: () => undefined, warn: () => calls.push("skipped"), error: () => undefined },
-    state,
   });
 
-  assert.deepEqual(await run(), { skipped: true, results: [] });
-  assert.deepEqual(calls, ["skipped"]);
-  assert.equal(state.running, true);
+  const firstRun = coordinator.runScheduled();
+  assert.equal(coordinator.getSnapshot().status, "running");
+  assert.deepEqual(await coordinator.runScheduled(), { skipped: true, results: [] });
+  assert.deepEqual(calls, ["checkin", "skipped"]);
+
+  releaseFirst();
+  await firstRun;
+  assert.equal(coordinator.getSnapshot().status, "idle");
 });
 
 test("scheduled runner awaits check-in then notification before completion and return", async () => {
   const calls: string[] = [];
-  const state = { running: false };
-  const run = createScheduledCheckinRunner({
+  const coordinator = createDailyRetryCoordinator({
+    getPolicy: () => disabledRetryPolicy,
+    hasPrimaryWindowPassedToday: () => false,
+    listPendingAccountIdsToday: () => [],
+    hasFailedCheckinToday: () => false,
     checkinAll: async () => { calls.push("checkin"); return [failedResult]; },
+    checkinAccountIds: async () => [],
     notify: async (results) => {
       calls.push("notify");
       assert.deepEqual(results, [failedResult]);
@@ -113,19 +158,22 @@ test("scheduled runner awaits check-in then notification before completion and r
       warn: () => undefined,
       error: () => undefined,
     },
-    state,
   });
 
-  assert.deepEqual(await run(), { skipped: false, results: [failedResult] });
+  assert.deepEqual(await coordinator.runScheduled(), { skipped: false, results: [failedResult] });
   assert.deepEqual(calls, ["start", "checkin", "notify", "complete"]);
-  assert.equal(state.running, false);
+  assert.equal(coordinator.getSnapshot().status, "idle");
 });
 
 test("scheduled runner contains notification throws, returns results, and releases its lock", async () => {
   const errors: unknown[][] = [];
-  const state = { running: false };
-  const run = createScheduledCheckinRunner({
+  const coordinator = createDailyRetryCoordinator({
+    getPolicy: () => disabledRetryPolicy,
+    hasPrimaryWindowPassedToday: () => false,
+    listPendingAccountIdsToday: () => [],
+    hasFailedCheckinToday: () => false,
     checkinAll: async () => [failedResult],
+    checkinAccountIds: async () => [],
     notify: async () => { throw new Error("unexpected notifier throw"); },
     clock: () => new Date("2026-07-14T08:00:00.000Z"),
     logger: {
@@ -133,11 +181,10 @@ test("scheduled runner contains notification throws, returns results, and releas
       warn: () => undefined,
       error: (...args) => errors.push(args),
     },
-    state,
   });
 
-  assert.deepEqual(await run(), { skipped: false, results: [failedResult] });
-  assert.equal(state.running, false);
+  assert.deepEqual(await coordinator.runScheduled(), { skipped: false, results: [failedResult] });
+  assert.equal(coordinator.getSnapshot().status, "idle");
   assert.equal(errors.length, 1);
   assert.doesNotMatch(JSON.stringify(errors), /unexpected notifier throw/);
 });

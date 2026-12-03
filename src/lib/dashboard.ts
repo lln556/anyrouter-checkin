@@ -2,20 +2,9 @@ import { and, desc, eq, sql } from "drizzle-orm";
 
 import { db } from "./db";
 import { accounts, checkinLogs } from "./db/schema";
-import { normalizeUtcTimestamp } from "./utils";
+import { normalizeUtcTimestamp, shanghaiDayBounds } from "./utils";
 
 type Database = typeof db;
-
-function shanghaiDayBounds(clock: Date) {
-  const day = new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: "Asia/Shanghai",
-  }).format(clock);
-  const start = new Date(`${day}T00:00:00+08:00`);
-  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
-}
 
 function roundMoney(value: number) {
   return Number(value.toFixed(6));

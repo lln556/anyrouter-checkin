@@ -22,6 +22,7 @@ export interface CheckinNotificationDependencies {
     ownerId: number,
     results: CheckinServiceResult[],
   ) => Awaitable<NotificationDispatchSummary>;
+  onAfterCheckin?: () => Awaitable<void>;
 }
 
 export function createCheckinNotifications(dependencies: CheckinNotificationDependencies) {
@@ -35,17 +36,28 @@ export function createCheckinNotifications(dependencies: CheckinNotificationDepe
     }
   };
 
+  const runAfterCheckin = async () => {
+    if (!dependencies.onAfterCheckin) return;
+    try {
+      await dependencies.onAfterCheckin();
+    } catch {
+      return;
+    }
+  };
+
   return {
     async single(account: Account) {
       const result = await dependencies.checkinAccount(account);
       const notification = await ownerDelivery(() =>
         dependencies.notifySingle(account.userId, result));
+      await runAfterCheckin();
       return { result, notification };
     },
     async userBatch(userId: number) {
       const results = await dependencies.checkinAccountsForUser(userId);
       const notification = await ownerDelivery(() =>
         dependencies.notifyUserBatch(userId, results));
+      await runAfterCheckin();
       return { results, notification };
     },
   };
@@ -56,4 +68,7 @@ export const checkinNotifications = createCheckinNotifications({
   checkinAccountsForUser,
   notifySingle: notificationService.notifySingle,
   notifyUserBatch: notificationService.notifyUserBatch,
+  onAfterCheckin: async () => {
+    await (await import("./cron")).reconcileDailyRetryIfActive("manual");
+  },
 });
