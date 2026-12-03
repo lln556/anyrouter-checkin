@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { BrowserContext } from "playwright";
 
-import { now } from "./utils";
+import { now, shanghaiDayBounds } from "./utils";
 import {
   checkinAnyRouterWithStats,
   getAnyRouterBalance,
@@ -353,6 +353,60 @@ function persistResult(
   return result;
 }
 
+type Database = typeof db;
+
+export function listUnsucceededActiveAccountsToday(
+  database: Database = db,
+  nowDate: Date = new Date(),
+): Account[] {
+  const activeAccounts = database
+    .select()
+    .from(accounts)
+    .where(eq(accounts.isActive, true))
+    .all();
+  if (activeAccounts.length === 0) return [];
+
+  const { start, end } = shanghaiDayBounds(nowDate);
+  const succeededRows = database
+    .select({ accountId: checkinLogs.accountId })
+    .from(checkinLogs)
+    .where(
+      and(
+        eq(checkinLogs.success, true),
+        inArray(checkinLogs.accountId, activeAccounts.map((account) => account.id)),
+        sql`datetime(${checkinLogs.createdAt}) >= datetime(${start.toISOString()})`,
+        sql`datetime(${checkinLogs.createdAt}) < datetime(${end.toISOString()})`,
+      ),
+    )
+    .all();
+  const succeededIds = new Set(succeededRows.map((row) => row.accountId));
+  return activeAccounts.filter((account) => !succeededIds.has(account.id));
+}
+
+export function hasFailedCheckinTodayForAccounts(
+  accountIds: number[],
+  database: Database = db,
+  nowDate: Date = new Date(),
+): boolean {
+  if (accountIds.length === 0) return false;
+
+  const { start, end } = shanghaiDayBounds(nowDate);
+  const failedRow = database
+    .select({ id: checkinLogs.id })
+    .from(checkinLogs)
+    .where(
+      and(
+        eq(checkinLogs.success, false),
+        inArray(checkinLogs.accountId, accountIds),
+        sql`datetime(${checkinLogs.createdAt}) >= datetime(${start.toISOString()})`,
+        sql`datetime(${checkinLogs.createdAt}) < datetime(${end.toISOString()})`,
+      ),
+    )
+    .limit(1)
+    .get();
+  return Boolean(failedRow);
+}
+
 export async function checkinAccountsForUser(userId: number) {
   const userAccounts = db
     .select()
@@ -365,6 +419,19 @@ export async function checkinAccountsForUser(userId: number) {
 export async function checkinAllActiveAccounts() {
   const activeAccounts = db.select().from(accounts).where(eq(accounts.isActive, true)).all();
   return checkinAccountList(activeAccounts);
+}
+
+export async function checkinActiveAccountsByIds(
+  accountIds: number[],
+): Promise<CheckinServiceResult[]> {
+  const uniqueIds = Array.from(new Set(accountIds));
+  if (uniqueIds.length === 0) return [];
+  const rows = db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.isActive, true), inArray(accounts.id, uniqueIds)))
+    .all();
+  return checkinAccountList(rows);
 }
 
 async function checkinAccountList(accountList: Account[]) {

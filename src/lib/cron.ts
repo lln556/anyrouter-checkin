@@ -1,87 +1,71 @@
 import cron, { type ScheduledTask } from "node-cron";
 
+import {
+  createDailyRetryCoordinator,
+  type DailyRetryCoordinator,
+  type DailyRetryReconcileReason,
+  type DailyRetryRunResult,
+  type DailyRetrySnapshot,
+} from "./checkin-daily-retry";
 import { getEffectiveCronSchedule } from "./checkin-schedule";
-import type { CheckinServiceResult } from "./checkin-service";
-import { formatLocalTime } from "./utils";
 
 const globalForCron = globalThis as unknown as {
   anyrouterCronTask?: ScheduledTask;
   anyrouterCronSignature?: string;
-  anyrouterCronRunning?: boolean;
+  anyrouterDailyRetryCoordinator?: DailyRetryCoordinator;
 };
 
-export type ScheduledCheckinResult = {
-  skipped: boolean;
-  results: CheckinServiceResult[];
-};
+export type ScheduledCheckinResult = DailyRetryRunResult;
 
-export interface ScheduledCheckinRunnerDependencies {
-  checkinAll: () => Promise<CheckinServiceResult[]>;
-  notify: (results: CheckinServiceResult[]) => Promise<unknown>;
-  clock: () => Date;
-  logger: Pick<Console, "log" | "warn" | "error">;
-  state: { running: boolean };
+function getProductionCoordinator(): DailyRetryCoordinator {
+  if (!globalForCron.anyrouterDailyRetryCoordinator) {
+    globalForCron.anyrouterDailyRetryCoordinator = createDailyRetryCoordinator({
+      getPolicy: () => getEffectiveCronSchedule().dailyRetry,
+      hasPrimaryWindowPassedToday: (now) =>
+        getEffectiveCronSchedule().hasPrimaryWindowPassedToday(now),
+      listPendingAccountIdsToday: async (now) => {
+        const { listUnsucceededActiveAccountsToday } = await import("./checkin-service");
+        return listUnsucceededActiveAccountsToday(undefined, now).map((account) => account.id);
+      },
+      hasFailedCheckinToday: async (now, pendingAccountIds) => {
+        const { hasFailedCheckinTodayForAccounts } = await import("./checkin-service");
+        return hasFailedCheckinTodayForAccounts(pendingAccountIds, undefined, now);
+      },
+      checkinAll: async () => (await import("./checkin-service")).checkinAllActiveAccounts(),
+      checkinAccountIds: async (accountIds) =>
+        (await import("./checkin-service")).checkinActiveAccountsByIds(accountIds),
+      notify: async (results) =>
+        (await import("./notification-service")).notificationService.notifyScheduled(results),
+      clock: () => new Date(),
+      logger: console,
+    });
+  }
+  return globalForCron.anyrouterDailyRetryCoordinator;
 }
-
-export function createScheduledCheckinRunner(dependencies: ScheduledCheckinRunnerDependencies) {
-  return async (): Promise<ScheduledCheckinResult> => {
-    if (dependencies.state.running) {
-      dependencies.logger.warn("[cron] Check-in is already running; duplicate trigger skipped");
-      return { skipped: true, results: [] };
-    }
-
-    dependencies.state.running = true;
-    const startedAt = dependencies.clock().getTime();
-    try {
-      dependencies.logger.log(
-        `[cron] Starting scheduled check-in at ${formatLocalTime(dependencies.clock())}`,
-      );
-      const results = await dependencies.checkinAll();
-      try {
-        await dependencies.notify(results);
-      } catch {
-        dependencies.logger.error("[cron] Scheduled notifications failed");
-      }
-      const succeeded = results.filter((result) => result.success).length;
-      dependencies.logger.log(
-        `[cron] Finished in ${dependencies.clock().getTime() - startedAt}ms: ` +
-          `${succeeded}/${results.length} succeeded`,
-      );
-      return { skipped: false, results };
-    } catch (error) {
-      dependencies.logger.error("[cron] Scheduled check-in failed", error);
-      throw error;
-    } finally {
-      dependencies.state.running = false;
-    }
-  };
-}
-
-const productionState = {
-  get running() {
-    return Boolean(globalForCron.anyrouterCronRunning);
-  },
-  set running(value: boolean) {
-    globalForCron.anyrouterCronRunning = value;
-  },
-};
-
-const productionRunner = createScheduledCheckinRunner({
-  checkinAll: async () => (await import("./checkin-service")).checkinAllActiveAccounts(),
-  notify: async (results) =>
-    (await import("./notification-service")).notificationService.notifyScheduled(results),
-  clock: () => new Date(),
-  logger: console,
-  state: productionState,
-});
 
 export function runScheduledCheckin() {
-  return productionRunner();
+  return getProductionCoordinator().runScheduled();
 }
 
-export function registerCron({ force = false }: { force?: boolean } = {}) {
-  const { cronExpression: expression, timezone } = getEffectiveCronSchedule();
-  const signature = `${expression}|${timezone}`;
+export function getDailyRetryState(): DailyRetrySnapshot {
+  return getProductionCoordinator().getSnapshot();
+}
+
+export async function reconcileDailyRetryIfActive(
+  reason: DailyRetryReconcileReason,
+): Promise<DailyRetrySnapshot> {
+  if (!globalForCron.anyrouterCronTask) {
+    return getProductionCoordinator().getSnapshot();
+  }
+  return getProductionCoordinator().reconcile(reason);
+}
+
+export function registerCron({
+  force = false,
+  reconcile = true,
+}: { force?: boolean; reconcile?: boolean } = {}) {
+  const { cronExpression: expression, timezone, dailyRetry } = getEffectiveCronSchedule();
+  const signature = `${expression}|${timezone}|${dailyRetry.enabled}|${dailyRetry.minMinutes}|${dailyRetry.maxMinutes}`;
   if (!force && globalForCron.anyrouterCronTask && globalForCron.anyrouterCronSignature === signature) {
     return globalForCron.anyrouterCronTask;
   }
@@ -105,9 +89,33 @@ export function registerCron({ force = false }: { force?: boolean } = {}) {
   );
   globalForCron.anyrouterCronSignature = signature;
   console.log(`[cron] Registered check-in schedule "${expression}" in ${timezone}`);
+  if (reconcile) {
+    void getProductionCoordinator()
+      .reconcile(force ? "reload" : "startup")
+      .catch((error) => {
+        console.error("[cron] Daily retry reconciliation failed", error);
+      });
+  }
   return globalForCron.anyrouterCronTask;
 }
 
 export function reloadCron() {
   return registerCron({ force: true });
+}
+
+export async function reloadCronAndReconcile(): Promise<DailyRetrySnapshot> {
+  if (process.env.DISABLE_CRON === "true") {
+    return getDailyRetryState();
+  }
+  registerCron({ force: true, reconcile: false });
+  return reconcileDailyRetryIfActive("reload");
+}
+
+export function stopCron() {
+  if (globalForCron.anyrouterCronTask) {
+    void globalForCron.anyrouterCronTask.destroy();
+    globalForCron.anyrouterCronTask = undefined;
+    globalForCron.anyrouterCronSignature = undefined;
+  }
+  getProductionCoordinator().cancel();
 }
